@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "terms": [
+    {"en": "deadline", "zh": "截止时间", "aliases": ["deadlines"], "accepted_zh": ["截止日期", "最后期限"], "note": "SELF_TEST course-01/02；精确到几点时用“截止时间”，检查日期和时刻。"},
+    {"en": "assignment", "zh": "作业", "aliases": ["assignments"], "requires_any": ["submit", "due", "homework", "hand in", "turn in", "deadline"], "known_bad_zh": ["任务"], "note": "SELF_TEST course-02；只用于课程布置的作业。assignment operator 由更长的专条处理。"},
+    {"en": "assignment operator", "zh": "赋值运算符", "aliases": ["assignment operators"], "note": "编程课用语；覆盖 assignment 的异义反例。"},
+    {"en": "learning rate", "zh": "学习率", "aliases": ["learning rates"], "note": "SELF_TEST course-03；《动手学深度学习》梯度下降章。数值如 0.05 另行核对。"},
+    {"en": "gradient", "zh": "梯度", "aliases": ["gradients"], "requires_any": ["direction", "derivative", "function", "descent", "optimization", "vector", "backpropagation"], "note": "SELF_TEST course-04；《动手学深度学习》梯度下降章。一般坡度和颜色渐变不使用该条。"},
+    {"en": "gradient descent", "zh": "梯度下降", "known_bad_zh": ["渐渐下降"], "note": "SELF_TEST course-05 实测误译；《动手学深度学习》梯度下降章。"},
+    {"en": "stochastic gradient descent", "zh": "随机梯度下降", "aliases": ["SGD"], "note": "机器学习课；《动手学深度学习》随机梯度下降与小批量随机梯度下降相关章节。"},
+    {"en": "loss function", "zh": "损失函数", "aliases": ["loss functions"], "known_bad_zh": ["损失功能"], "note": "SELF_TEST course-05 实测误译；《动手学深度学习》中的常用译名。"},
+    {"en": "objective function", "zh": "目标函数", "aliases": ["objective functions"], "note": "《动手学深度学习》梯度下降章。语境中的目标函数可能含额外项，不自动替换成损失函数。"},
+    {"en": "batch size", "zh": "批量大小", "aliases": ["batch sizes"], "accepted_zh": ["批次大小"], "known_bad_zh": ["批量量"], "note": "SELF_TEST course-15；训练时指每批的样本数，勿与批次数混淆。"},
+    {"en": "accuracy", "zh": "准确率", "requires_any": ["batch size", "classifier", "classification", "predictions"], "note": "SELF_TEST course-15；分类指标。测量语境可指准确度，跳过此条。"},
+    {"en": "backpropagation", "zh": "反向传播", "aliases": ["back propagation", "back-propagation"], "note": "机器学习课常用译名；沿计算图反向计算梯度。"},
+    {"en": "overfitting", "zh": "过拟合", "aliases": ["over-fitting"], "note": "《动手学深度学习》模型选择、欠拟合与过拟合章。"},
+    {"en": "underfitting", "zh": "欠拟合", "aliases": ["under-fitting"], "note": "《动手学深度学习》模型选择、欠拟合与过拟合章。"},
+    {"en": "statistically significant", "zh": "统计学上显著", "accepted_zh": ["统计上显著", "具有统计学显著性", "统计学上不显著", "统计上不显著", "不具有统计学显著性", "无统计学显著性"], "known_bad_zh": ["统计上并不重要", "统计上不重要", "统计上很重要"], "note": "SELF_TEST course-11 实测误译；备选含否定句式，须独立核对英文是否定及其范围，不能据词面判极性。"},
+    {"en": "statistical significance", "zh": "统计显著性", "accepted_zh": ["统计学显著性"], "note": "统计课用语；统计显著性与实际效果大小或重要性是不同概念。"},
+    {"en": "p-value", "zh": "p 值", "aliases": ["p value", "p-values", "p values"], "accepted_zh": ["p值", "P 值", "P值"], "note": "统计课常用译名；保留数值和比较方向。"},
+    {"en": "confidence interval", "zh": "置信区间", "aliases": ["confidence intervals"], "note": "统计课常用译名；上下界及置信水平另行核对。"},
+    {"en": "null hypothesis", "zh": "原假设", "aliases": ["null hypotheses"], "accepted_zh": ["零假设"], "note": "统计课常用译名；未拒绝原假设的结论应保留否定。"},
+    {"en": "alternative hypothesis", "zh": "备择假设", "aliases": ["alternative hypotheses"], "note": "统计课常用译名；和原假设成对出现时分别核对。"},
+    {"en": "standard deviation", "zh": "标准差", "aliases": ["standard deviations"], "note": "统计课常用译名；与标准误区分。"},
+    {"en": "standard error", "zh": "标准误", "aliases": ["standard errors"], "accepted_zh": ["标准误差"], "note": "统计课常用译名；与标准差区分。"},
+    {"en": "sample size", "zh": "样本量", "aliases": ["sample sizes"], "accepted_zh": ["样本大小", "样本容量"], "note": "统计课常用译名；口语字幕优先用“样本量”。"},
+    {"en": "divide by zero", "zh": "除以零", "accepted_zh": ["除以 0", "除以0", "用零作除数", "用0作除数"], "note": "SELF_TEST course-10；保留不能以零为除数的禁令。"},
+    {"en": "experiment", "zh": "实验", "requires_any": ["takes", "conduct", "run", "results", "control"], "note": "SELF_TEST course-08；只匹配实验名词的常见课业语境。"},
+    {"en": "sample", "zh": "样本", "requires_any": ["weighs", "collected", "population"], "accepted_zh": ["样品"], "note": "SELF_TEST course-09；称重语境也可用“样品”。统计语境用“样本”。"},
+    {"en": "lecture", "zh": "课", "requires_any": ["next", "previous"], "accepted_zh": ["讲课", "讲座"], "note": "SELF_TEST course-16；课程的下一讲用“下次课”。"},
+    {"en": "kilometer", "zh": "千米", "aliases": ["kilometers", "kilometre", "kilometres"], "accepted_zh": ["公里", "km"], "note": "SELF_TEST course-06；检查数值 10。"},
+    {"en": "degree Celsius", "zh": "摄氏度", "aliases": ["degrees Celsius"], "accepted_zh": ["℃", "°C"], "note": "SELF_TEST course-07；检查数值 25。"},
+    {"en": "kilogram", "zh": "千克", "aliases": ["kilograms"], "accepted_zh": ["公斤", "kg"], "note": "SELF_TEST course-09；检查数值 2。"},
+    {"en": "voltage", "zh": "电压", "aliases": ["voltages"], "note": "SELF_TEST course-14；是否超过上限是句意检查项。"},
+    {"en": "volt", "zh": "伏", "aliases": ["volts"], "accepted_zh": ["伏特", "V"], "note": "SELF_TEST course-14；符号 V 或“伏”须紧随对应数值，避免误认其他词。"}
+  ],
+  "pending_review": [
+    {"en": "precision", "requires_any": ["recall", "classification", "classifier", "measurement"], "note": "分类指标常用“精确率”或“查准率”；仪器语境另有含义，先听原课。"},
+    {"en": "recall", "requires_any": ["precision", "classification", "classifier"], "note": "可能是分类指标“召回率”，也可能只是讲师说“回想一下”。"},
+    {"en": "power", "requires_any": ["statistical", "test", "watts", "exponent"], "note": "可能是统计检验功效、物理功率、数学幂或日常用语；先看课件和上下文。"},
+    {"en": "practically significant", "note": "统计课可能在谈实际意义，需看课件确认用法。"}
+  ]
+}
