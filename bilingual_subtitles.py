@@ -21,7 +21,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from translation import LocalTranslator
@@ -85,6 +85,7 @@ class ReviewItem:
     original: str
     kind: str
     reason: str
+    level: Literal["复核", "提示"] = "复核"
 
 
 @dataclass(frozen=True)
@@ -368,9 +369,9 @@ def _ms(value, field):
         raise SubtitleError(f"{field} 必须是有限的毫秒数。请重新导出识别时间。") from None
 
 
-def _review(unit, kind, reason, original=None):
+def _review(unit, kind, reason, original=None, *, level: Literal["复核", "提示"] = "复核"):
     return ReviewItem(unit.cue_id, unit.start_ms, unit.end_ms,
-                      unit.english if original is None else original, kind, reason)
+                      unit.english if original is None else original, kind, reason, level)
 
 
 def _load_units(cues, duration, report):
@@ -543,8 +544,9 @@ def _translate(translator, units):
     return [response[key] for key, _ in request]
 
 
-def _over_target(unit, chinese):
-    return len(unit.english) > EN_WIDTH or len(chinese) > ZH_WIDTH or unit.end_ms - unit.start_ms > 7000
+def _over_target(unit, chinese, *, lines=1):
+    return (len(unit.english) > EN_WIDTH * lines or len(chinese) > ZH_WIDTH * lines
+            or unit.end_ms - unit.start_ms > 7000)
 
 
 def _stamp(ms):
@@ -646,7 +648,9 @@ def build_bilingual_subtitles(
             if len(entries) == 1 and _over_target(unit, chinese):
                 reason = ("缺少词时戳，保留完整英文和对应译文。" if not unit.words
                           else "找不到词时戳和译义都可靠的句界，保留整条。")
-                report.append(_review(unit, "拆分回退", reason))
+                # 单行目标用于尝试拆分。保留整条后，两行仍放不下或超过 7 秒才需复核。
+                level = "复核" if _over_target(unit, chinese, lines=2) else "提示"
+                report.append(_review(unit, "拆分回退", reason, level=level))
             if not 1000 <= unit.end_ms - unit.start_ms <= 7000:
                 report.append(_review(unit, "停留时长", "字幕显示时间不在 1–7 秒内。请回听并检查阅读速度。"))
             for original, reason in problems:
@@ -683,8 +687,9 @@ def self_test():
     def cue(text, start=0, end=2400, **fields):
         return dict(text=text, start_ms=start, end_ms=end, **fields)
 
-    def report_has(result, kind, original=None):
+    def report_has(result, kind, original=None, *, level=None):
         return any(item.kind == kind and (original is None or item.original == original)
+                   and (level is None or item.level == level)
                    for item in result.review_items)
 
     def contains(result, *parts):
@@ -723,9 +728,16 @@ def self_test():
          lambda r: [(c.english, c.start_ms, c.end_ms) for c in r.cues] ==
          [("We recorded the results;", 0, 890), ("we saved a copy for the team.", 920, 2500)]),
         ("无词时戳回退", [cue(long_text, end=4500)], 4600,
-         lambda r: len(r.cues) == 1 and r.cues[0].english == long_text and report_has(r, "拆分回退")),
+         lambda r: len(r.cues) == 1 and r.cues[0].english == long_text
+         and report_has(r, "拆分回退", level="提示")),
         ("有词时戳的从句整体保留", [cue(dependent, end=4300, words=dependent_words)], 4700,
-         lambda r: contains(r, "虽然") and report_has(r, "拆分回退")),
+         lambda r: contains(r, "虽然") and report_has(r, "拆分回退", level="提示")),
+        ("英文超过两行且无词时戳", [cue(f"{opening} The teacher answered our questions about the homework.")],
+         2400, lambda r: len(r.cues) == 1 and report_has(r, "拆分回退", level="复核")),
+        ("恰好七秒的拆分回退", [cue(long_text, end=7000)], 7000,
+         lambda r: report_has(r, "拆分回退", level="提示") and not report_has(r, "停留时长")),
+        ("短句停留超过七秒", [cue(important, end=7001)], 7001,
+         lambda r: report_has(r, "拆分回退", level="复核") and report_has(r, "停留时长", level="复核")),
         ("词时戳重叠回退",
          [cue(long_text, end=4500, words=[dict(words[0], end_ms=1000), *words[1:]])], 4600,
          lambda r: len(r.cues) == 1 and r.cues[0].english == long_text and report_has(r, "拆分回退")),
@@ -796,13 +808,15 @@ def self_test():
                 and not LEADING_PUNCTUATION.match(item.chinese)
                 for index, item in enumerate(result.cues)
             )
-            ok = valid and check(result)
+            ok = valid and check(result) and all(
+                item.level == "复核" for item in result.review_items if item.kind != "拆分回退"
+            )
             passed += ok
             print(f"[{'通过' if ok else '失败'}] {name}")
             for item in result.cues:
                 print(f"  {item.cue_id} {item.start_ms}–{item.end_ms} ms  {item.english} / {item.chinese}")
             for item in result.review_items:
-                print(f"  复核 {item.cue_id} {item.start_ms}–{item.end_ms} ms  "
+                print(f"  {item.level} {item.cue_id} {item.start_ms}–{item.end_ms} ms  "
                       f"{item.kind} · {item.original} · {item.reason}")
             if not result.review_items:
                 print("  无复核项")
@@ -851,7 +865,7 @@ def self_test():
         passed += ok
         print(f"[{'通过' if ok else '失败'}] {name} · {english} / {chinese} → {result}")
     total = len(cases) + len(failures) + len(number_cases)
-    print(f"{passed}/{total} 项通过。通过的回退项仍需人工确认译义。")
+    print(f"{passed}/{total} 项通过。")
     return passed == total
 
 
