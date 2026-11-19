@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate local SRT subtitles and a plain transcript using faster-whisper."""
+"""从本地音视频生成原文字幕，可选英语转中文双语字幕。"""
 
 import argparse
 import os
@@ -11,10 +11,13 @@ import tempfile
 import wave
 
 PROJECT_DIR = Path(__file__).resolve().parent
-# Set before importing Hugging Face libraries; never download to a global cache.
 CACHE_DIR = PROJECT_DIR / '.hf-cache'
 os.environ['HF_HOME'] = str(CACHE_DIR)
 os.environ['HF_HUB_CACHE'] = str(CACHE_DIR / 'hub')
+
+
+class UserError(Exception):
+    """可以直接显示给用户的错误。"""
 
 
 def timestamp(seconds: float) -> str:
@@ -25,67 +28,210 @@ def timestamp(seconds: float) -> str:
     return f'{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}'
 
 
-def transcribe(media: Path, model_name: str, language: str) -> None:
+def load_asr(model_name):
     from faster_whisper import WhisperModel
 
+    # 保持 M1 的做法：首次使用可联网下载权重，之后用本地缓存离线跑。
+    # 翻译模型才禁止隐式下载（见 write_bilingual），识别模型不在此列。
+    try:
+        return WhisperModel(model_name, device='cpu', compute_type='int8',
+                            download_root=str(CACHE_DIR / 'hub'))
+    except (ValueError, RuntimeError, OSError):
+        raise UserError(
+            f'无法加载识别模型 {model_name}。请检查模型名称或本地目录；'
+            '首次使用需要联网下载权重。') from None
+
+
+def write_original(media, segments, duration):
+    cues = []
+    transcript = []
+    for segment in segments:
+        text = ' '.join(segment.text.split())
+        if not text or segment.start >= duration:
+            continue
+        start = timestamp(segment.start)
+        end = timestamp(min(duration, max(segment.end, segment.start + 0.001)))
+        cues.append(f'{len(cues) + 1}\n{start} --> {end}\n{text}\n\n')
+        transcript.append(text)
+    srt_path, txt_path = media.with_suffix('.srt'), media.with_suffix('.txt')
+    srt_path.write_text(''.join(cues), encoding='utf-8')
+    txt_path.write_text('\n'.join(transcript) + ('\n' if transcript else ''), encoding='utf-8')
+    print(f'原文已写入（{len(cues)} 条）\n{srt_path}\n{txt_path}', flush=True)
+    if not cues:
+        print('没有识别到人声，原文文件为空。请确认所选文件里有讲话声。', file=sys.stderr)
+
+
+def check_outputs(paths, force):
+    for path in paths:
+        if os.path.lexists(path):
+            if not force:
+                raise UserError(f'已有双语文件 {path}。同名媒体共用输出名。请先移走旧字幕，或加 --force 覆盖。')
+            if not path.is_file() and not path.is_symlink():
+                raise UserError(f'输出位置 {path} 不是普通文件。请移开同名目录或更换媒体文件名。')
+
+
+def publish_pair(paths, result, force):
+    srt, txt = paths
+    # One publisher per stem, including concurrent --force runs. Keep the old
+    # SRT for rollback until the second rename succeeds.
+    staging = srt.with_name(f'.{srt.name}.tmp')
+    try:
+        staging.mkdir()
+    except FileExistsError:
+        raise UserError(f'双语字幕暂存目录已存在：{staging}。请等其他任务结束；若上次中断，请先移走此目录再重试。') from None
+    cleanup = True
+    try:
+        new_srt, new_txt = staging / 'new.srt', staging / 'new.txt'
+        new_srt.write_text(result.srt, encoding='utf-8')
+        new_txt.write_text(result.txt, encoding='utf-8')
+        check_outputs(paths, force)
+        old_srt = staging / 'previous.srt'
+        had_srt = os.path.lexists(srt)
+        if had_srt:
+            shutil.copy2(srt, old_srt, follow_symlinks=False)
+        new_srt.replace(srt)
+        try:
+            new_txt.replace(txt)
+        except BaseException:
+            try:
+                if had_srt:
+                    old_srt.replace(srt)
+                else:
+                    srt.unlink()
+            except OSError:
+                cleanup = False
+                raise UserError(f'字幕写入中断，未能还原。请保留暂存目录 {staging}，检查目录权限和旧字幕再重试。') from None
+            raise
+    finally:
+        if cleanup:
+            shutil.rmtree(staging)
+
+
+def write_bilingual(paths, rows, duration, model_dir, force):
+    from bilingual_subtitles import SubtitleError, build_bilingual_subtitles
+    from translation import DEFAULT_MODEL, LocalTranslator
+
+    if model_dir and ('://' in model_dir or model_dir.startswith(('//', '\\\\'))):
+        raise UserError('--translation-model 需要本机目录。请填写离线模型解压后所在的文件夹路径。')
+    path = Path(model_dir).expanduser() if model_dir else DEFAULT_MODEL
+    try:
+        translator = LocalTranslator(path)
+    except FileNotFoundError as exc:
+        raise UserError(str(exc)) from None
+    except (OSError, ValueError, RuntimeError):
+        raise UserError(f'无法读取翻译模型 {path}。请重新解压完整离线包再试。') from None
+    try:
+        result = build_bilingual_subtitles(rows, duration * 1000, translator)
+    except SubtitleError as exc:
+        raise UserError(str(exc)) from None
+
+    # Some cues deliberately have a review note in place of a translation.
+    held = {item.cue_id for item in result.review_items
+            if item.kind in {'可疑尾句', '术语待核对', '译文待核对'}}
+    print(f'翻译完成，{len(result.cues) - len(held)} 条有译文，{len(held)} 条保留英文待核对。', flush=True)
+    publish_pair(paths, result, force)
+    print(f'双语字幕已写入（{len(result.cues)} 条）\n{paths[0]}\n{paths[1]}')
+    if not result.review_items:
+        print('无复核项')
+        return
+    reviews = [item for item in result.review_items if item.level == '复核']
+    print(f'复核 {len(reviews)} 项，提示 {len(result.review_items) - len(reviews)} 项。')
+    numbers = {cue.cue_id: i for i, cue in enumerate(result.cues, 1)}
+    for item in reviews:
+        number = numbers.get(item.cue_id)
+        label = f'字幕 {number}' if number is not None else f'原片段 {item.cue_id}（已舍弃）'
+        print(f'  {label} · {item.kind}：{item.reason}')
+
+
+def transcribe(media: Path, model_name: str, language: str, *, bilingual=False,
+               translation_model=None, force=False) -> None:
+    paths = media.with_suffix('.en-zh.srt'), media.with_suffix('.en-zh.txt')
+    if bilingual and language == 'en':
+        check_outputs(paths, force)
     with tempfile.TemporaryDirectory(prefix='subtitle-tool-') as directory:
         audio = Path(directory) / 'audio.wav'
-        print('Extracting mono 16 kHz audio with ffmpeg…', flush=True)
         subprocess.run(
             ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
              '-i', str(media), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000',
              '-c:a', 'pcm_s16le', str(audio)],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True,
         )
         with wave.open(str(audio)) as wav:
             duration = wav.getnframes() / wav.getframerate()
-        print(f'Loading {model_name} (CPU INT8; first use downloads weights)…', flush=True)
-        model = WhisperModel(model_name, device='cpu', compute_type='int8',
-                             download_root=str(CACHE_DIR / 'hub'))
+        print('音频已提取，开始识别。', flush=True)
+        model = load_asr(model_name)
+        if model.model.is_multilingual and language != 'auto' and language not in model.supported_languages:
+            raise UserError(f'当前识别模型不支持语言代码 {language}。请检查 --language，或用 auto 自动检测。')
         segments, info = model.transcribe(
             str(audio), language=None if language == 'auto' else language,
-            beam_size=5, vad_filter=True,
+            beam_size=5, vad_filter=True, word_timestamps=bilingual,
         )
-        print(f'Language: {info.language} ({info.language_probability:.1%})', flush=True)
-        # Consume the lazy generator before touching existing output files.
-        cues = []
-        transcript = []
-        for segment in segments:
-            text = ' '.join(segment.text.split())
-            if not text or segment.start >= duration:
-                continue
-            start = timestamp(segment.start)
-            end = timestamp(min(duration, max(segment.end, segment.start + 0.001)))
-            cues.append(f'{len(cues) + 1}\n{start} --> {end}\n{text}\n\n')
-            transcript.append(text)
-        srt_path, txt_path = media.with_suffix('.srt'), media.with_suffix('.txt')
-        srt_path.write_text(''.join(cues), encoding='utf-8')
-        txt_path.write_text('\n'.join(transcript) + ('\n' if transcript else ''), encoding='utf-8')
-        print(f'Wrote {len(cues)} cues: {srt_path}\nTranscript: {txt_path}')
-        if not cues:
-            print('Warning: no speech detected; output files are empty.', file=sys.stderr)
+        # 只转写一次：生成器消费后留成列表，原文和双语共用同一批片段，
+        # 两份字幕的文本和时间才不会各说各话。
+        segments = list(segments)
+        english = language in {'auto', 'en'} and info.language == 'en'
+        print(f'识别语言：{info.language}（{info.language_probability:.1%}）', flush=True)
+        if bilingual and english:
+            check_outputs(paths, force)
+        write_original(media, segments, duration)
+        if not bilingual:
+            return
+        if not english:
+            print(f'原文语言代码为 {info.language}。双语目前只支持英语转中文，本次只生成原文。')
+            return
+
+        rows = [{
+            'id': str(index), 'text': segment.text,
+            'start_ms': float(segment.start) * 1000, 'end_ms': float(segment.end) * 1000,
+            'words': [{'word': word.word, 'start_ms': float(word.start) * 1000,
+                       'end_ms': float(word.end) * 1000} for word in segment.words or ()],
+        } for index, segment in enumerate(
+            (s for s in segments if ' '.join(s.text.split()) and s.start < duration), 1)]
+        print(f'英语识别完成（{len(rows)} 个片段），开始翻译。', flush=True)
+        write_bilingual(paths, rows, duration, translation_model, force)
+
+
+class ChineseParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, '命令参数有误。请用 --help 查看输入文件和选项的写法。\n')
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('media', type=Path, help='Input MP4, MP3, or WAV file')
-    parser.add_argument('--model', default='base', help='Whisper model name or local model directory (default: base)')
-    parser.add_argument('--language', default='auto', help='Language code, e.g. en, zh; default: auto-detect')
+    parser = ChineseParser(description=__doc__)
+    parser.add_argument('media', type=Path, help='MP4、MP3 或 WAV 文件')
+    parser.add_argument('--model', default='base', help='本地识别模型名称或目录，默认 base')
+    parser.add_argument('--language', default='auto', help='原文语言代码，如 en、zh，默认自动检测')
+    parser.add_argument('--bilingual', action='store_true', help='为英语音视频另存英中双语字幕')
+    parser.add_argument('--translation-model', metavar='目录', help='翻译模型的本地目录，默认使用离线包自带的模型')
+    parser.add_argument('--force', action='store_true', help='覆盖同名双语字幕和文本')
     args = parser.parse_args()
-    media = args.media.expanduser().resolve()
-    if not media.is_file():
-        parser.error(f'Input file does not exist: {media}')
-    if media.suffix.lower() not in {'.mp4', '.mp3', '.wav'}:
-        parser.error('Supported input extensions: .mp4, .mp3, .wav')
-    if not shutil.which('ffmpeg'):
-        parser.error('ffmpeg is missing; install it and ensure it is on PATH')
     try:
-        transcribe(media, args.model, args.language.lower())
-    except subprocess.CalledProcessError as exc:
-        print(f'Audio extraction failed: {exc.stderr.strip()}', file=sys.stderr)
+        media = args.media.expanduser().resolve()
+        if not media.is_file():
+            raise UserError(f'找不到输入文件 {media}。请检查文件路径。')
+        if media.suffix.lower() not in {'.mp4', '.mp3', '.wav'}:
+            raise UserError('请选择 MP4、MP3 或 WAV 文件。')
+        if not shutil.which('ffmpeg'):
+            raise UserError('找不到 ffmpeg。请安装它并将其加入 PATH。')
+        transcribe(media, args.model, args.language.lower(), bilingual=args.bilingual,
+                   translation_model=args.translation_model, force=args.force)
+    except UserError as exc:
+        print(exc, file=sys.stderr)
         return 1
-    except Exception as exc:
-        print(f'Transcription failed: {exc}', file=sys.stderr)
+    except subprocess.CalledProcessError:
+        print('抽取音频失败。请确认文件能正常播放，并且含有音轨。', file=sys.stderr)
+        return 1
+    except ImportError:
+        print('缺少运行组件。请使用项目虚拟环境，或重新解压完整离线包。', file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f'无法读写文件 {exc.filename or args.media}。请检查可用空间和目录权限，然后重试。', file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print('已取消。需要继续时请重新运行命令。', file=sys.stderr)
+        return 130
+    except Exception:
+        print('字幕生成中断。请确认可以播放该文件，并使用完整的离线模型包重试。', file=sys.stderr)
         return 1
     return 0
 
