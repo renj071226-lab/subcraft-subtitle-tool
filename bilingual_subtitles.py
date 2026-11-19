@@ -47,6 +47,12 @@ COMPARISON = re.compile(
 )
 CHINESE_NEGATION = re.compile(r"不|无|未|没有|禁止|勿|莫|别")
 NUMBERS = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?")
+ZH_DIGITS = str.maketrans("零〇一二两三四五六七八九", "001223456789")
+ZH_NUMERAL = r"[零〇一二两三四五六七八九十百千万亿]+"
+SUBTITLE_NUMBERS = re.compile(
+    rf"(?P<arabic>{NUMBERS.pattern})|(?P<sign>[负正+-]?)(?P<whole>{ZH_NUMERAL})"
+    rf"(?:点(?P<fraction>{ZH_NUMERAL}))?(?P<percent>%?)"
+)
 LEADING_PUNCTUATION = re.compile(r"^[，。！？；：、）》】」』…,.!?;:%)]")
 OVERRIDES = {
     ("Gradient descent minimizes the loss function.", "渐渐下降会最小化损失功能。"):
@@ -236,6 +242,73 @@ def _target_matches(chinese, target, measured):
     return [match.span() for match in re.finditer(pattern, chinese)]
 
 
+def _chinese_integer(digits):
+    """数字已逐字转为 0–9，按最大单位拆开，如 2万3千 = 2 × 10000 + 3000。"""
+    digits = digits.lstrip("0") or "0"
+    for unit, scale in (("亿", 10**8), ("万", 10000), ("千", 1000), ("百", 100), ("十", 10)):
+        left, found, right = digits.partition(unit)
+        if found:
+            if unit in right:
+                return None
+            coefficient = _chinese_integer(left) if left else 1
+            remainder = _chinese_integer(right) if right else 0
+            if coefficient is None or remainder is None or remainder >= scale:
+                return None
+            return coefficient * scale + remainder
+    # “三四名”可能是约数；没有位值单位时只认单个数字。
+    return int(digits) if len(digits) == 1 and digits.isdigit() else None
+
+
+def _numbers_disagree(numbers, chinese):
+    if numbers == NUMBERS.findall(chinese):
+        return False
+    # “2千克”“10千米”的千属于单位，不能再单独算作 1000。
+    chinese = re.sub(r"(?<=\d)\s*千(?=[米克])", " ", chinese)
+    # 英文仍只提取阿拉伯数字。分数、混写（如 1.5万）不拆成几个数来判错。
+    if "分之" in chinese or re.search(r"\d\s*[十百千万亿]", chinese):
+        return False
+    actual = []
+    for match in SUBTITLE_NUMBERS.finditer(chinese):
+        if match["arabic"] is not None:
+            actual.append((match["arabic"], False))
+            continue
+        whole = match["whole"].translate(ZH_DIGITS)
+        if re.search(r"[百千万亿][1-9]$", whole):
+            # “两千五”省略了末尾的单位，跳过本句数字检查。
+            return False
+        value = _chinese_integer(whole)
+        fraction = (match["fraction"] or "").translate(ZH_DIGITS)
+        if value is None or (fraction and not fraction.isdigit()):
+            return False
+        prefix = chinese[:match.start()]
+        if not match["sign"] and not fraction and not match["percent"]:
+            # “下一场”“一起”等常把英文没有写出的“一”带进译文，星期几也不是数量。
+            if prefix.endswith(("星期", "礼拜", "周")) and len(whole) == 1 and whole in "1234567":
+                continue
+            if whole == "1" and not prefix.endswith("第") and (
+                "1" not in numbers or prefix.endswith(("上", "下"))
+            ):
+                continue
+        sign = {"负": "-", "正": "+"}.get(match["sign"], match["sign"])
+        token = sign + str(value) + ("." + fraction if fraction else "") + match["percent"]
+        actual.append((token, True))
+    if len(numbers) != len(actual):
+        return True
+    for expected, (token, from_chinese) in zip(numbers, actual):
+        if expected == token:
+            continue
+        if expected.endswith("%") != token.endswith("%"):
+            return True
+        # 数值相等即算一致：三点五对应 3.50，阿拉伯数字 3.5 对应 3.50 亦然。
+        # （借鉴 cn2an 的逐位读数思路，MIT：https://github.com/Ailln/cn2an）
+        try:
+            if Decimal(expected.rstrip("%")) != Decimal(token.rstrip("%")):
+                return True
+        except InvalidOperation:
+            return True
+    return False
+
+
 def _check_terms(english, chinese, hits):
     corrected = OVERRIDES.get((english, chinese))
     if corrected is not None:
@@ -277,7 +350,7 @@ def _check_terms(english, chinese, hits):
         elif (NEGATION.search(english) or COMPARISON.search(english)
               or CHINESE_NEGATION.search(chinese)):
             problems = [(hit.original, "无法确认否定范围或比较方向。") for hit in hits]
-        elif numbers != NUMBERS.findall(chinese):
+        elif _numbers_disagree(numbers, chinese):
             problems = [(hit.original, "无法确认数字或单位与英文一致。") for hit in hits]
         elif len(hits) > 1 and (len(numbers) > 1 or re.search(
             r"[,;:]|\b(?:but|whereas|while|respectively)\b", english, re.I
@@ -702,7 +775,7 @@ def self_test():
         "course-13": lambda r: contains(r, "关闭窗口前", "保存"),
         "course-14": lambda r: contains(r, "电压不得超过5伏"),
         "course-15": lambda r: contains(r, NOTE_TERM) and report_has(r, "术语待核对", "batch size"),
-        "course-16": lambda r: contains(r, NOTE_TERM) or contains(r, "第三章", "下"),
+        "course-16": lambda r: contains(r, "第三章", "下") and not report_has(r, "术语待核对"),
     }
     for key, (english, expected) in course.items():
         cases.append((f"{key} {expected}", [cue(english)], 2700, course_checks[key]))
@@ -751,7 +824,33 @@ def self_test():
             passed += ok
         else:
             print(f"[失败] {name} · 意外返回双语产物")
-    total = len(cases) + len(failures)
+    # 固定译文以覆盖模型不一定会选用的写法。每句都命中术语，实际走到数字比对。
+    terms = _read_glossary(DEFAULT_GLOSSARY)
+    number_cases = [
+        ("中文章号", "Read chapter 12 before the next lecture.", "请在下一场讲座前读第十二章。", True),
+        ("中文人数", "The sample size is 12 students.", "样本量为十二名学生。", True),
+        ("英文拼写的人数", "The sample size is twelve students.", "样本量为十二名学生。", True),
+        ("中文小数", "The learning rate is 3.05.", "学习率为三点零五。", True),
+        ("等值中文小数", "The learning rate is 3.50.", "学习率为三点五。", True),
+        ("等值阿拉伯小数", "The learning rate is 3.50.", "学习率为3.5。", True),
+        ("亿万千百位", "The sample size is 100032120.", "样本量为一亿零三万两千一百二十。", True),
+        ("中西文数字并用", "Read chapter 3, section 12 before the next lecture.",
+         "下次课前读第3章第十二节。", True),
+        ("千克和中文数量并用", "Run the experiment with 2 kg of flour and 3 eggs.",
+         "用2千克面粉和三个鸡蛋做实验。", True),
+        ("章号译错", "Read chapter 12 before the next lecture.", "下次课前读第二十章。", False),
+        ("数字顺序译反", "Read chapter 3, section 12 before the next lecture.",
+         "下次课前读第十二章第3节。", False),
+        ("口语省略单位", "The sample size is 2500.", "样本量为两千五。", True),
+    ]
+    for name, english, chinese, keep in number_cases:
+        hits = _find_hits(english, terms)
+        result, problems = _check_terms(english, chinese, hits)
+        expected = [] if keep else [(hit.original, "无法确认数字或单位与英文一致。") for hit in hits]
+        ok = bool(hits) and result == (chinese if keep else NOTE_TERM) and problems == expected
+        passed += ok
+        print(f"[{'通过' if ok else '失败'}] {name} · {english} / {chinese} → {result}")
+    total = len(cases) + len(failures) + len(number_cases)
     print(f"{passed}/{total} 项通过。通过的回退项仍需人工确认译义。")
     return passed == total
 
