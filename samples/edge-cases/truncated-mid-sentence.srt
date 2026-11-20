@@ -1,0 +1,8 @@
+1
+00:00:00,340 --> 00:00:07,340
+Vice President Johnson, Mr. Speaker, Mr. Chief Justice,
+
+2
+00:00:07,340 --> 00:00:11,340
+President Eisenhower, Vice President Nixon.
+

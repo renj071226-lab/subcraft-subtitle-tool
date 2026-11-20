@@ -1,0 +1,10 @@
+1
+00:00:00,000 --> 00:00:03,580
+Mr. Chief Justice, President Eisenhower,
+首席法官先生 艾森豪威尔总统
+
+2
+00:00:04,890 --> 00:00:08,680
+Mr. Chief Justice, President Eisenhower.
+首席大法官先生 艾森豪威尔总统
+
