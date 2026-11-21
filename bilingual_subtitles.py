@@ -33,6 +33,14 @@ NOTE_TAIL = "（尾句待核对，见英文）"
 EN_WIDTH, ZH_WIDTH = 42, 22
 CONTINUATION_GAP_MS = 300
 TAIL_MARGIN_MS = 350
+# 末条结尾静音小于等于该值时，视为说话声顶到媒体结尾：即使有句号也标可疑尾句。
+# 阈值与 CONTINUATION_GAP_MS 取同一档：300 毫秒以内不算一次真正的停顿。
+# 依据：实测里法拉第长片段末词结束于 89.500 秒、媒体总长 89.700 秒（结尾静音 200 毫秒），
+# 而 ASR 会给截断句补句号，所以句号不能当作“句子完整”的证据。
+# 只在有词时戳时用这条：没有词时戳时片段结尾只是 ASR 的分段边界，
+# 不能证明说话声停在了媒体结尾，这时仍沿用只看标点的旧规则。
+# 正常讲完的句子通常在结尾留一段静音；误报的代价只是一条复核级提示。
+TAIL_SILENCE_MS = 300
 DASHES = str.maketrans({char: "-" for char in "‐‑‒–—―−﹘﹣－"})
 INCOMPLETE_END = re.compile(
     r"\b(?:a|an|the|to|of|and|or|because|although|if|unless)\s*[.!?]?$", re.I
@@ -127,6 +135,8 @@ class _Unit:
     words: tuple[_Word, ...] = ()
     hard_cut: bool = False
     follows_previous: bool = False
+    # 仅当末条因“说话声顶到媒体结尾”被标 hard_cut 时有值：给复核项的具体原因。
+    tail_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -501,11 +511,23 @@ def _load_units(cues, duration, report):
         last_kept_index = index
 
     for index, unit in enumerate(units):
-        at_end = index == len(units) - 1 and duration - unit.end_ms <= TAIL_MARGIN_MS
-        last_fragment = index == len(units) - 1 and INCOMPLETE_END.search(unit.english)
+        is_last = index == len(units) - 1
+        at_end = is_last and duration - unit.end_ms <= TAIL_MARGIN_MS
+        last_fragment = is_last and INCOMPLETE_END.search(unit.english)
+        # 说话声实际停下的位置以最晚的词尾为准；没有词时戳时无法判断，
+        # 不用片段结尾凑数（见 TAIL_SILENCE_MS 的注释）。
+        speech_end = max((word.end_ms for word in unit.words), default=None)
+        trailing_silence = duration - speech_end if speech_end is not None else None
+        no_trailing_silence = (is_last and trailing_silence is not None
+                               and trailing_silence <= TAIL_SILENCE_MS)
         if (unit.hard_cut or CUT_END.search(unit.english) or last_fragment
+                or no_trailing_silence
                 or (at_end and not SENTENCE_END.search(unit.english))):
-            units[index] = replace(unit, hard_cut=True)
+            note = ""
+            if no_trailing_silence:
+                note = (f"说话声一直说到媒体结尾（结尾静音约 {trailing_silence} 毫秒），"
+                        "可能被截断。请回听结尾，确认句子是否完整。")
+            units[index] = replace(unit, hard_cut=True, tail_note=note)
     return units, seen
 
 
@@ -677,7 +699,8 @@ def build_bilingual_subtitles(
     for index, (unit, hits) in enumerate(zip(units, hits_by_unit)):
         if unit.hard_cut:
             accepted[index] = [(unit, NOTE_TAIL, [])]
-            report.append(_review(unit, "可疑尾句", "检测到可能的截断。请回听结尾，必要时重新截取。"))
+            report.append(_review(unit, "可疑尾句",
+                                  unit.tail_note or "检测到可能的截断。请回听结尾，必要时重新截取。"))
         elif index in proposals:
             parts = proposals[index]
             checked = [_check_terms(part.english, next(translated), _find_hits(part.english, terms))
@@ -806,6 +829,35 @@ def self_test():
          lambda r: contains(r, NOTE_TAIL) and report_has(r, "可疑尾句", "We can calcu-")),
         ("无标点的媒体尾句", [cue("We need to calculate the")], 2480,
          lambda r: contains(r, NOTE_TAIL) and report_has(r, "可疑尾句")),
+        ("句号尾句顶到媒体结尾",
+         [cue("We are done here.", end=2400,
+              words=[dict(word="We", start_ms=0, end_ms=200),
+                     dict(word="are", start_ms=200, end_ms=400),
+                     dict(word="done", start_ms=400, end_ms=600),
+                     dict(word="here.", start_ms=2180, end_ms=2380)])], 2400,
+         lambda r: contains(r, NOTE_TAIL) and report_has(r, "可疑尾句")),
+        ("句号尾句贴近媒体结尾",
+         [cue("We are done here.", end=2400,
+              words=[dict(word="We", start_ms=0, end_ms=200),
+                     dict(word="are", start_ms=200, end_ms=400),
+                     dict(word="done", start_ms=400, end_ms=600),
+                     dict(word="here.", start_ms=1950, end_ms=2150)])], 2400,
+         lambda r: contains(r, NOTE_TAIL) and report_has(r, "可疑尾句")),
+        ("词时戳末词留有空隙",
+         [cue("We are done here.", end=2400,
+              words=[dict(word="We", start_ms=0, end_ms=200),
+                     dict(word="are", start_ms=200, end_ms=400),
+                     dict(word="done", start_ms=400, end_ms=600),
+                     dict(word="here.", start_ms=1700, end_ms=1900)])], 2400,
+         lambda r: len(r.cues) == 1 and not report_has(r, "可疑尾句")),
+        ("非末条不受尾句规则影响",
+         [cue("We are done here.", end=2400,
+              words=[dict(word="We", start_ms=0, end_ms=200),
+                     dict(word="are", start_ms=200, end_ms=400),
+                     dict(word="done", start_ms=400, end_ms=600),
+                     dict(word="here.", start_ms=2180, end_ms=2380)]),
+          cue("See you next time.", start=2450, end=3500)], 4500,
+         lambda r: len(r.cues) == 2 and not report_has(r, "可疑尾句")),
         ("词时戳长句拆分", [cue(long_text, end=4500, words=words)], 4600,
          lambda r: [(c.english, c.start_ms, c.end_ms) for c in r.cues] ==
          [(opening, 120, 1350), (following, 2650, 3670)] and not report_has(r, "拆分回退")),
