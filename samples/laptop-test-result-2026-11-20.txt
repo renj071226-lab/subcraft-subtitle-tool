@@ -1,0 +1,10 @@
+macOS 版本: 27.0.1
+芯片/型号: Apple M5
+架构: arm64
+CPU 核数: 10
+内存: 16 GB
+RESULT|cold-10s|0|2.33|518
+RESULT|bilingual-10s|0|3.15|649
+RESULT|translate100|0|2.86|272
+RESULT|translate-wrap|0|2.95|272
+说明: RESULT 行格式 = 步骤|退出码|墙钟秒|峰值内存MiB;冷启动线 30 秒,翻译线 60 秒,内存线 3072 MiB
