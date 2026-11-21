@@ -33,6 +33,7 @@
 | --- | --- |
 | `Gradient descent minimizes the loss function.` → “渐渐下降会最小化损失功能。” | 梯度下降使损失函数最小化。 |
 | `The result is not statistically significant.` → “结果在统计上并不重要。” | 结果在统计学上不显著。 |
+| `Water is one of the products of combustion.` → “水是燃烧的产品之一。” | 水是燃烧的产物之一。 |
 
 ## 词表文件与读取约定
 
@@ -41,9 +42,22 @@
 - 生效条目必填 `en`（英文术语）、`zh`（推荐简体中文）、`note`（给维护者的备注或来源）。可选 `aliases`（英文变体）、`accepted_zh`（复核认可的其他中文词面）、`known_bad_zh`（已知误译的诊断线索）、`requires_any`（判定词义的英文线索），均为非空字符串组成的数组，缺省为空数组。备注不参与规则。
 - 有 `requires_any` 的条目仅在同一翻译单元中至少出现一条线索时生效，线索按英文完整词或短语匹配，不得与该条待判定术语重叠。缺少线索时跳过该条，由同句待核查匹配或人工复核判定。已知误译只在源术语命中时参与检查。
 - `pending_review` 条目必填 `en` 和 `note`，可选 `requires_any`。与生效条目一同按最长匹配取舍，也遵循同句线索要求。它们不提供中文目标词，不进入替换。规范化后英文原词和别名不得指向不同条目。表中的中文译名是本项目短字幕用词，教材仅作术语参考。
+- 版本 1 的待核查条目也可带非空 `senses` 数组。每个候选词义必填非空 `requires_any` 和 `zh`，可选 `accepted_zh`、`known_bad_zh`。同一英文只登记一次。恰好一组线索命中时按该义核对译文；零组或多组命中时仍按父条目待核查。拆分前后须命中相同词义。
 
 ## 步骤 2 验收
 
 - 用 SELF_TEST 的课业句和上表两条现成错译验证。两条错译须得到推荐中文字幕，特别要人工核对“统计学上不显著”、0.05、5 伏上限和“不总能”。测试肯定、否定、同句多术语、重复术语、跨 ASR 片段及 `assignment operator` 等异义反例。只含普通 `important` 的句子不得被术语规则改动。
 - 词表覆盖且可确认词义的术语须译对，任何未修正的表内误译都判失败。故意制造漏译或错位时，必须看到约定的英文和短注，并能从复核提示找到对应时间点。回退是失败保护，不能拿来抵达正确率门槛。
 - 取一段真实英语网课，实际加载 SRT，看学生能否认出术语、看清否定、快速回听待核对处。检查英文在上、中文在下、注释不挤掉课件。以上是下一阶段验收要求；本步记录方案和自测依据。
+
+## 步骤 A · 法拉第讲座中的词义与否定
+
+| 英文 | 核对依据 |
+| --- | --- |
+| `products` | 在同一翻译单元找到反应、燃烧、蜡烛等线索时，核对“产物／生成物”，“产品”触发复核。商品句和缺乏线索的片段照常翻译。 |
+| `current` | 电路、导线等指向电流，空气、风指向气流，水、河流等指向水流。单说 `flow` 或 `stream` 仍可能指不同介质。单说蜡烛或上升也不足以断定气流。 |
+| `nothing but` | 核对“只不过是／只有”等限定结构。原文说 `nothing but water` 时要核对限定的是水。“除了水之外，什么都不是”保留了水；单说“什么都不是”丢了它。不能确认时，中文行显示 `nothing but（术语待核对，见英文）`，报告以现有“译文待核对”类别给出“可疑译文”的复核原因。其他宾语只检查限定结构，宾语本身仍需对照原文。 |
+| `incondensable` | 冷勺实验里指“不可冷凝的／不能冷凝的”。“不可调和”触发复核。英文留档中同处的 `incondensible` 也按此核对。 |
+| `insoluble`、`invisible` | 前者只收物质“不溶”的用法，后者收“看不见／不可见”等译法。命中的译名可以自带“不”，译名以外的否定仍须核对，如“并非看不见”。[剑桥词典 insoluble](https://dictionary.cambridge.org/dictionary/english-chinese-simplified/insoluble) · [剑桥词典 invisible](https://dictionary.cambridge.org/dictionary/english-chinese-simplified/invisible) |
+
+本步借鉴 Weblate 按英文命中查推荐译名、单列禁用译名的做法。法拉第样本额外要求核对禁用词所在的结构，否则“除了水，什么都没有”也会被误报。匹配规则在本项目实现，未引入 GPL 代码或外部词表。[Weblate 术语表](https://github.com/WeblateOrg/weblate/blob/main/docs/user/glossary.rst) · [Weblate 译后检查](https://github.com/WeblateOrg/weblate/blob/main/docs/user/checks.rst)

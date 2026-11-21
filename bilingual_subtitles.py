@@ -46,6 +46,8 @@ COMPARISON = re.compile(
     r"minimum|maximum|minimi[sz]\w*|maximi[sz]\w*)\b|[<>≤≥]", re.I,
 )
 CHINESE_NEGATION = re.compile(r"不|无|未|没有|禁止|勿|莫|别")
+# 这些译名本身可以带否定。句中其余位置仍须检查否定范围。
+NEGATIVE_TERMS = {"incondensable", "invisible", "insoluble", "nothing but"}
 NUMBERS = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?%?")
 ZH_DIGITS = str.maketrans("零〇一二两三四五六七八九", "001223456789")
 ZH_NUMERAL = r"[零〇一二两三四五六七八九十百千万亿]+"
@@ -55,6 +57,8 @@ SUBTITLE_NUMBERS = re.compile(
 )
 LEADING_PUNCTUATION = re.compile(r"^[，。！？；：、）》】」』…,.!?;:%)]")
 OVERRIDES = {
+    ("Water is one of the products of combustion.", "水是燃烧的产品之一。"):
+        "水是燃烧的产物之一。",
     ("Gradient descent minimizes the loss function.", "渐渐下降会最小化损失功能。"):
         "梯度下降使损失函数最小化。",
     ("The result is not statistically significant.", "结果在统计上并不重要。"):
@@ -132,6 +136,7 @@ class _Term:
     clues: tuple[re.Pattern, ...]
     targets: tuple[str, ...]
     bad: tuple[str, ...]
+    senses: tuple["_Term", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -171,6 +176,11 @@ def _read_glossary(path):
             raise ValueError(f"{field} 应是文字列表")
         return tuple(string(value, field) for value in values)
 
+    def make_term(en, source, entry, active):
+        targets = (string(entry.get("zh"), "zh"), *strings(entry, "accepted_zh")) if active else ()
+        clues = tuple(_english_pattern([value]) for value in strings(entry, "requires_any"))
+        return _Term(en, source, clues, targets, strings(entry, "known_bad_zh"))
+
     try:
         with Path(path).open(encoding="utf-8") as stream:
             data = json.load(stream, object_pairs_hook=_unique_keys)
@@ -187,6 +197,8 @@ def _read_glossary(path):
                 fields = {"en", "note", "requires_any"}
                 if group == "terms":
                     fields |= {"zh", "aliases", "accepted_zh", "known_bad_zh"}
+                else:
+                    fields.add("senses")
                 if entry.keys() - fields:
                     raise ValueError(f"{group} 含未知字段 {', '.join(sorted(entry.keys() - fields))}")
                 en = string(entry.get("en"), "en")
@@ -199,12 +211,20 @@ def _read_glossary(path):
                     if normalized in forms:
                         raise ValueError(f"英文术语或别名 {name} 重复")
                     forms.add(normalized)
-                targets = ()
-                if group == "terms":
-                    targets = (string(entry.get("zh"), "zh"), *strings(entry, "accepted_zh"))
-                terms.append(_Term(en, _english_pattern(names),
-                                   tuple(_english_pattern([value]) for value in strings(entry, "requires_any")),
-                                   targets, strings(entry, "known_bad_zh")))
+                term = make_term(en, _english_pattern(names), entry, group == "terms")
+                if "senses" in entry:
+                    variants = entry["senses"]
+                    if not isinstance(variants, list) or not variants:
+                        raise ValueError("senses 应是非空的词义列表")
+                    senses = []
+                    for variant in variants:
+                        if not isinstance(variant, dict) or variant.keys() - {
+                            "requires_any", "zh", "accepted_zh", "known_bad_zh"
+                        } or not strings(variant, "requires_any"):
+                            raise ValueError("每个词义都需要 requires_any 线索和有效的译名字段")
+                        senses.append(make_term(en, term.source, variant, True))
+                    term = replace(term, senses=tuple(senses))
+                terms.append(term)
         return terms
     except OSError:
         raise SubtitleError(f"打不开术语表 {path}。请把完整的 glossary.json 放回程序目录后重试。") from None
@@ -218,11 +238,19 @@ def _find_hits(english, terms):
     normalized = english.translate(DASHES)
     candidates = []
     for term in terms:
-        clues = [match.span() for pattern in term.clues for match in pattern.finditer(normalized)]
         for match in term.source.finditer(normalized):
             start, end = match.span()
-            if not term.clues or any(right <= start or left >= end for left, right in clues):
-                candidates.append(_Hit(term, start, end, english[start:end]))
+
+            def has_clue(entry):
+                return not entry.clues or any(
+                    clue.end() <= start or clue.start() >= end
+                    for pattern in entry.clues for clue in pattern.finditer(normalized)
+                )
+
+            if has_clue(term):
+                senses = [sense for sense in term.senses if has_clue(sense)]
+                resolved = senses[0] if len(senses) == 1 else term
+                candidates.append(_Hit(resolved, start, end, english[start:end]))
     # 优先取最长命中，然后恢复原文顺序。
     selected = []
     for hit in sorted(candidates, key=lambda item: (-(item.end - item.start), item.start)):
@@ -310,6 +338,36 @@ def _numbers_disagree(numbers, chinese):
     return False
 
 
+def _restriction_matches(english, chinese, hit):
+    """核对 nothing but 的限定结构。原文点名 water 时，限定词必须管到“水”。"""
+    complement = english[hit.end:]
+    water = re.match(r"\s+water\b", complement, re.I)
+    if water and not re.match(r"\s*(?:[,.;:!?]|$)|\s+(?:in|on|at|from|here|there)\b",
+                              complement[water.end():], re.I):
+        # water vapor / water and oil 等不能用“只有水”确认。
+        return [], False
+    # “只有”后须有对象。“只有水杯”也不能证明保留了原文的 water。
+    clause_end = r"(?=\s*(?:[，。！？；、,.!?;]|$))"
+    direct_object = r"水(?:而已|罢了)?" + clause_end if water else r"(?=[\u3400-\u9fff])"
+    markers = "|".join(map(re.escape, sorted(hit.term.targets, key=len, reverse=True)))
+    direct = rf"(?:{markers})\s*{direct_object}"
+    # 接受“除了水，什么都没有”。不允许跨到下一分句捡一个无关的否定。
+    exception_object = "水" if water else r"(?:(?!不|未|无|没有|什么)[\u3400-\u9fff])+?"
+    exception = (rf"除了\s*{exception_object}(?:以外|之外|外)?\s*[,，]?\s*"
+                 rf"(?:就|别的|其他的?)?什么都(?:没有|不是)(?:了)?{clause_end}")
+    matches = [m.span() for m in re.finditer(rf"{exception}|{direct}", chinese)]
+    if not water:
+        # 宾语译名未知时，复句里其他分句的“只有”不能证明此处保留了限定。
+        punctuation = "，。！？；,.!?;"
+        matches = [(left, right) for left, right in matches if not any(
+            char in punctuation for char in (chinese[:left] + " " + chinese[right:]).rstrip(punctuation)
+        )]
+    # 成对的“除了…什么都不是”已核对，句中另外出现的“什么都不是”仍须报出。
+    bad = any(not any(left <= m.start() and m.end() <= right for left, right in matches)
+              for word in hit.term.bad for m in re.finditer(re.escape(word), chinese))
+    return matches, bad
+
+
 def _check_terms(english, chinese, hits):
     corrected = OVERRIDES.get((english, chinese))
     if corrected is not None:
@@ -318,19 +376,26 @@ def _check_terms(english, chinese, hits):
     counts = Counter(hit.term.en for hit in hits)
     numbers = NUMBERS.findall(english)
     previous_end = 0
+    lexical_negations = []
     for hit in hits:
         term = hit.term
         measured = bool(numbers) and term.en in {"volt", "kilogram", "kilometer", "degree Celsius"}
-        matches = {span for target in term.targets
-                   for span in _target_matches(chinese, target, measured)}
+        if term.en == "nothing but" and term.targets:
+            matches, has_bad = _restriction_matches(english, chinese, hit)
+        else:
+            matches = {span for target in term.targets
+                       for span in _target_matches(chinese, target, measured)}
+            has_bad = any(bad in chinese for bad in term.bad)
         # 同一译名的长短变体可能重叠，例如 伏 和 伏特。
         occurrences = sorted(span for span in matches if not any(
             other != span and other[0] <= span[0] and span[1] <= other[1] for other in matches
         ))
-        if not term.targets:
+        if term.senses:
+            reason = f"请回听前后句，确认 {hit.original} 在这里的词义。"
+        elif not term.targets:
             reason = "词义需要结合课件或上下文确认。"
-        elif any(bad in chinese for bad in term.bad):
-            reason = "译文出现该术语的已知误译。"
+        elif has_bad:
+            reason = f"{hit.original} 的译文出现已知误译，请对照“{term.targets[0]}”核对。"
         elif counts[term.en] != 1 or len(occurrences) > 1:
             reason = "术语或译名出现多次，无法确认逐处对应。"
         elif not occurrences:
@@ -339,17 +404,23 @@ def _check_terms(english, chinese, hits):
             reason = "译名位置或顺序无法与原文确认。"
         else:
             previous_end = occurrences[0][1]
+            if term.en in NEGATIVE_TERMS:
+                lexical_negations.append(occurrences[0])
             continue
         problems.append((hit.original, reason))
 
     if hits and not problems and corrected is None:
+        outside_terms = chinese
+        for left, right in reversed(lexical_negations):
+            outside_terms = outside_terms[:left] + " " + outside_terms[right:]
         normalized = english.lower().replace("’", "'")
         checked = CHECKED_PREDICATES.get(normalized)
         if checked:
             if not re.fullmatch(checked + r"[。.!！ ]*", chinese):
                 problems = [(hit.original, "无法确认原句的主语、否定范围或比较方向。") for hit in hits]
         elif (NEGATION.search(english) or COMPARISON.search(english)
-              or CHINESE_NEGATION.search(chinese)):
+              or CHINESE_NEGATION.search(outside_terms)
+              or (lexical_negations and "并非" in outside_terms)):
             problems = [(hit.original, "无法确认否定范围或比较方向。") for hit in hits]
         elif _numbers_disagree(numbers, chinese):
             problems = [(hit.original, "无法确认数字或单位与英文一致。") for hit in hits]
@@ -357,7 +428,12 @@ def _check_terms(english, chinese, hits):
             r"[,;:]|\b(?:but|whereas|while|respectively)\b", english, re.I
         )):
             problems = [(hit.original, "复句中的术语无法可靠对应。") for hit in hits]
-    return (NOTE_TERM if problems else chinese), problems
+    if problems:
+        for original, _ in problems:
+            if original.lower().split() == ["nothing", "but"]:
+                return original + NOTE_TERM, problems
+        return NOTE_TERM, problems
+    return chinese, problems
 
 
 def _ms(value, field):
@@ -519,8 +595,8 @@ def _split_unit(unit, hits, terms):
         english = unit.english[left:right].strip()
         parts.append(replace(unit, start_ms=first.start_ms, end_ms=last.end_ms,
                              english=english, words=()))
-        split_hits.extend((hit.term.en, hit.original) for hit in _find_hits(english, terms))
-    if split_hits != [(hit.term.en, hit.original) for hit in hits]:
+        split_hits.extend((hit.term, hit.original) for hit in _find_hits(english, terms))
+    if split_hits != [(hit.term, hit.original) for hit in hits]:
         return []
     return parts
 
@@ -654,7 +730,11 @@ def build_bilingual_subtitles(
             if not 1000 <= unit.end_ms - unit.start_ms <= 7000:
                 report.append(_review(unit, "停留时长", "字幕显示时间不在 1–7 秒内。请回听并检查阅读速度。"))
             for original, reason in problems:
-                report.append(_review(unit, "术语待核对", reason, original))
+                if original.lower().split() == ["nothing", "but"]:
+                    report.append(_review(unit, "译文待核对",
+                                          f"可疑译文（{original}）。请对照英文确认句中说的只有什么。", original))
+                else:
+                    report.append(_review(unit, "术语待核对", reason, original))
             if LEADING_PUNCTUATION.match(chinese):
                 report.append(_review(unit, "译文待核对", "译文以标点开头，请对照英文检查。"))
                 chinese = "（译文待核对，见英文）"
@@ -694,6 +774,11 @@ def self_test():
 
     def contains(result, *parts):
         return len(result.cues) == 1 and all(part in result.cues[0].chinese for part in parts)
+
+    def restriction_review(result):
+        return (contains(result, "nothing but", NOTE_TERM)
+                and report_has(result, "译文待核对", "nothing but", level="复核")
+                and "什么都没有" not in result.cues[0].chinese)
 
     course = {key: (english, expected) for key, english, expected in SELF_TEST if key.startswith("course")}
     opening = "We reviewed the notes before class."
@@ -770,6 +855,26 @@ def self_test():
         ("普通 important", [cue(important)], 2600,
          lambda r: contains(r, ordinary_zh) and r.cues[0].chinese == ordinary_zh
          and not report_has(r, "术语待核对")),
+        ("燃烧产物", [cue("Water is one of the products of combustion.")], 2700,
+         lambda r: contains(r, "水是燃烧的产物之一")),
+        ("商店的产品", [cue("The shop sells these products.")], 2700,
+         lambda r: contains(r, "产品") and not report_has(r, "术语待核对")),
+        ("电路中的电流", [cue("The current in the circuit is steady.")], 2700,
+         lambda r: contains(r, "电路", "电流")),
+        ("进屋的气流", [cue("A current of air enters the room.")], 2700,
+         lambda r: contains(r, "气流", "房间")),
+        ("水流", [cue("The current of water is strong.")], 2700,
+         lambda r: contains(r, "水流")),
+        ("无线索的 current", [cue("The current is steady.")], 2700,
+         lambda r: contains(r, NOTE_TERM) and report_has(r, "术语待核对", "current", level="复核")),
+        ("单句留档中的 nothing but", [cue("and strange to say we find that that part of the "
+                                      "product is just water, nothing but water.")], 2700,
+         lambda r: restriction_review(r) or r.cues[0].chinese.endswith(("只有水。", "只是水。"))
+         and "什么都没有" not in r.cues[0].chinese),
+        ("冷勺实验的 incondensable", [cue("or any other cold thing, and another part was incondensable.")],
+         2700, lambda r: "不可调和" not in r.cues[0].chinese and (
+             contains(r, "冷凝") or contains(r, NOTE_TERM)
+             and report_has(r, "术语待核对", "incondensable", level="复核"))),
     ]
     course_checks = {
         "course-01": lambda r: contains(r, "截止", "星期五", "下午5"),
@@ -864,7 +969,46 @@ def self_test():
         ok = bool(hits) and result == (chinese if keep else NOTE_TERM) and problems == expected
         passed += ok
         print(f"[{'通过' if ok else '失败'}] {name} · {english} / {chinese} → {result}")
-    total = len(cases) + len(failures) + len(number_cases)
+    # 固定模型候选，既验证错义确实被拦下，也验证相同原文的正确译法能放行。
+    restriction = "It is nothing but water."
+    quality_cases = [
+        ("化学语境的产品", "The reaction gives two products.", "反应产生两种产品。", "products", False),
+        ("长样本中的物质线索", "nice adjustment, to get various products from it. "
+         "There was one substance which was", "从中获取各种产品。有一个物质是", "products", False),
+        ("生成物别名", "The reaction gives two products.", "反应产生两种生成物。", "products", True),
+        ("电线错配气流", "Measure the current in the wire.", "测量导线中的气流。", "current", False),
+        ("风中错配水流", "Feel the current of air.", "感受水流。", "current", False),
+        ("只有流动线索", "Watch the current flow.", "观察电流的流动。", "current", False),
+        ("两种介质同现", "Measure the current in the wire under water.", "测量水下导线的电流。",
+         "current", False),
+        ("全盘否定", restriction, "什么都没有。", "nothing but", False),
+        ("已知误译与推荐词同现", restriction, "什么都不是，只不过是水。", "nothing but", False),
+        ("限定词丢失", restriction, "这是水。", "nothing but", False),
+        ("限定词指向别处", restriction, "只有杯子里有水。", "nothing but", False),
+        ("水蒸气不能只剩水", "It is nothing but water vapor.", "这只是水。", "nothing but", False),
+        ("限定词外还有否定", restriction, "这不只是水。", "nothing but", False),
+        ("限定水", restriction, "这只不过是水。", "nothing but", True),
+        ("除了与否定成对", restriction, "除了水之外，什么都不是。", "nothing but", True),
+        ("其他宾语的限定", "The jar contains nothing but salt.", "罐里只有盐。", "nothing but", True),
+        ("其他分句的限定", "The jar contains nothing but salt.", "只有一个罐子，里面有盐。",
+         "nothing but", False),
+        ("转写拼写变体", "The gas is incondensible.", "这种气体不可调和。", "incondensible", False),
+        ("冷凝词义正确", "The gas is incondensable.", "这种气体不能冷凝。", "incondensable", True),
+        ("冷凝词义颠倒", "The gas is incondensable.", "这种气体能冷凝。", "incondensable", False),
+        ("物质不溶", "The salt is insoluble in water.", "这种盐不溶于水。", "insoluble", True),
+        ("看不见", "The gas is invisible.", "这种气体看不见。", "invisible", True),
+        ("词义外还有否定", "The gas is invisible.", "这种气体并非看不见。", "invisible", False),
+    ]
+    for name, english, chinese, original, keep in quality_cases:
+        hits = _find_hits(english, terms)
+        result, problems = _check_terms(english, chinese, hits)
+        held = original + NOTE_TERM if original == "nothing but" else NOTE_TERM
+        ok = ([hit.original for hit in hits] == [original]
+              and result == (chinese if keep else held)
+              and [word for word, _ in problems] == ([] if keep else [original]))
+        passed += ok
+        print(f"[{'通过' if ok else '失败'}] {name} · {english} / {chinese} → {result}")
+    total = len(cases) + len(failures) + len(number_cases) + len(quality_cases)
     print(f"{passed}/{total} 项通过。")
     return passed == total
 
