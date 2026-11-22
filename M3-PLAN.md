@@ -23,6 +23,26 @@ M3 只做最小可用界面：单窗口、拖放文件、选模型、双语开�
 1. **GUI 框架**：tkinter（标准库、打包最小；拖放需 tkinterdnd2，许可证待核实；默认外观旧，需 ttk 打磨）vs PySide6（Qt，LGPL、可商用打包；体积大，约多 100MB 级；外观现代）。注意：**不要用 PyQt6**——它是 GPL，打包进出售产品要履行 GPL 义务；Buzz 用 PyQt6 是因为它本身开源免费，我们不是。ScribeDrop 的框架选择是步骤 1 第一个要查的事实。
 2. **ffmpeg 怎么办**：本机 ffmpeg 是 `--enable-gpl` 构建（M1 已记的雷）。ScribeDrop 的做法值得学：用 PyAV 解码（自带 FFmpeg 库），不捆绑 `ffmpeg.exe`，只在个别容器打不开时提示用户自行安装。步骤 1 要核实 PyAV 的许可证与体积，再决定 M3 是否改走 PyAV，还是继续调系统 ffmpeg（只调用、不捆绑）。
 
+### 步骤 1 决策记录（2026-11-22）
+
+**三项决定**
+
+1. **GUI 选 tkinter/ttk + tkinterdnd2。** 学生拖进一节课，点“生成”，在同一个窗口看进度。ScribeDrop 用单个后台线程转写，通过 `queue.Queue` 发进度，Tk 主线程用 `after` 取事件、更新控件，取消用 `threading.Event` 在片段间检查。Buzz 的查看器还提供播放、时间戳编辑和译文切换，M3 的复核汇总用不到这些 Qt 控件。[ScribeDrop 窗口](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/scribedrop/app.py) · [工作线程](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/scribedrop/runner.py) · [Buzz 查看器](https://github.com/chidiwilliams/buzz/blob/ac3d9da57dd155c8f8fba5f40644392e38423e6f/buzz/widgets/transcription_viewer/transcription_viewer_widget.py)
+2. **GUI 用 PyAV 解码，系统 ffmpeg 只做后备。** ScribeDrop 把原文件交给 faster-whisper，后者用 `av.open` 解第一条音轨并重采样。遇到解码失败才从 PATH 或 WinGet 安装目录找 ffmpeg，转成临时 16 kHz 单声道 WAV。这样常见网课视频省去安装步骤。接入时按解码样本数算时长，复验 M2 尾句边界；M4 按实际 DLL 核对许可证和对应源码。[转写入口](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/scribedrop/engine.py#L206-L271) · [后备转换](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/scribedrop/media.py) · [解码实现](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/audio.py)
+3. **已有双语文件时，GUI 自动另存为 `(1)`、`(2)`。** 学生重跑时可能已经手改过旧字幕。ScribeDrop 逐文件找空名；我们按对取号，只要 SRT 或 TXT 已存在，两份一起顺延。沿用成对暂存和冲突检查，完成时显示实际文件名，如“已保存：第 1 课 (1).en-zh.srt”。[ScribeDrop 命名](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/scribedrop/paths.py#L38-L70) · [本项目成对写入](./subtitle_tool.py#L73-L107)
+
+**依赖与体积**　以 Windows x64、CPython 3.11 为对照，MB 按十进制。wheel 下载量用于估算量级，本项目 PyInstaller 成品净增量未核实。
+
+| 组件 | 商用分发要点 | 体积依据 |
+| --- | --- | --- |
+| tkinterdnd2 0.7.0 | Python 包为 MIT，随附的原生 tkdnd 用 Tcl/BSD 风格许可，分发须保留完整声明。[MIT](https://github.com/Eliav2/tkinterdnd2/blob/master/LICENSE) · [tkdnd 原文](https://github.com/petasis/tkdnd/blob/master/license.terms) | 跨平台 wheel 0.82 MB，解包合计 2.60 MB，Tcl/Tk 运行库另计。[PyPI 文件](https://pypi.org/project/tkinterdnd2/0.7.0/#files) |
+| PySide6 6.12.0 | 绑定可选 LGPLv3、GPL 或商业许可。走 LGPL 时需保留声明、允许用户替换 Qt 库，并核对所用模块的许可。[Qt 官方许可](https://doc.qt.io/qtforpython-6/licenses.html) | 主包仅 0.58 MB，默认安装连同 Essentials、Addons、WebEngine、Pdf、shiboken6 共约 259.2 MB。只打包用到的控件可裁剪。[PyPI 依赖清单](https://pypi.org/pypi/PySide6/6.12.0/json) · [Essentials](https://pypi.org/project/PySide6-Essentials/6.12.0/#files) · [WebEngine](https://pypi.org/project/PySide6-WebEngine/6.12.0.140/#files) |
+| PyAV 16.0.1 | 绑定为 BSD-3-Clause。实查本版 Windows wheel 的 `av.libs` 含 FFmpeg、libx264、libx265；后两者为 GPLv2+。ScribeDrop 随发布包提供 GPL 文本和对应源码。[上游分发说明](https://github.com/DJsluxx/scribedrop/releases/tag/v0.1.0) · [FFmpeg 许可](https://ffmpeg.org/legal.html) | wheel 32.30 MB，解包合计 90.31 MB。本项目已锁定该版本，改用它读原视频可复用同一份库。[PyPI 文件](https://pypi.org/project/av/16.0.1/#files) · [本项目依赖](./requirements.txt) |
+
+**ScribeDrop v0.1.0 打包。** 仓库未提交 spec。`build_exe.bat` 以 `pyinstaller_entry.py` 为入口，用 `--onedir --windowed` 收集 tkinterdnd2、faster_whisper、ctranslate2、av 及 onnxruntime 数据，排除 NVIDIA 模块并清除残余 CUDA DLL。CPU 包随附 FFmpeg 动态库，不带 `ffmpeg.exe` 或 Whisper 权重。发布 ZIP 为 **100.46 MB**，按 ZIP 目录汇总，解包文件共 **257.96 MB**。运行要求为 `faster-whisper>=1.1,<2`、`tkinterdnd2>=0.4,<1`；开发另加 pytest≥8，可选 GPU 依赖为 cuBLAS 12 和 cuDNN 9。[构建脚本](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/build_exe.bat) · [依赖文件](https://github.com/DJsluxx/scribedrop/tree/v0.1.0) · [发布物](https://github.com/DJsluxx/scribedrop/releases/tag/v0.1.0)
+
+**候选许可证回填。** whisper-ui 1.2.11 为 MIT；whiscribe 0.3.0 的 wheel 内 LICENSE 也是 MIT，其 PyQt6 依赖另计，仅借鉴交互。表中同名的 cbro33/Faster-Whisper-XXL-GUI 仓库采用 GPLv3。[whisper-ui 版本页](https://pypi.org/project/whisper-ui/1.2.11/) · [仓库 LICENSE](https://github.com/ddegenaro/whisper-ui/blob/main/LICENSE) · [whiscribe 发布物](https://pypi.org/project/whiscribe/0.3.0/#files) · [XXL GUI 许可](https://github.com/cbro33/Faster-Whisper-XXL-GUI/blob/main/LICENSE)
+
 ## 3. 推荐路线与交付约束
 
 - **界面只包一层薄壳**：复用现有 `subtitle_tool.py` / `bilingual_subtitles.py` / `translation.py` 当引擎，不另写转写逻辑、不 fork 任何 GUI 项目。ScribeDrop、Buzz 只作形态参照。
