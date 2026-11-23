@@ -1,4 +1,4 @@
-"""离线字幕工具的界面演示。线程与拖放处理参考 ScribeDrop v0.1.0 的 app.py。"""
+"""本地字幕工具的 Tk 窗口。线程与拖放处理参考 ScribeDrop v0.1.0 的 app.py。"""
 
 import queue
 import sys
@@ -7,40 +7,12 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+from gui_engine import run_job
+from subtitle_tool import MEDIA_FORMATS, MEDIA_SUFFIXES
+
 READY = "先添加视频或音频，再点“生成字幕”。"
-FINISHED = "演示桩：未调用真实引擎"
 CANCELLED = "已取消，可以重新生成。"
 DROP_FALLBACK = "拖放不可用，请点“选择文件”"
-MEDIA_SUFFIXES = {".mp4", ".mp3", ".wav"}
-
-
-def demo_worker(files, bilingual, cancelled, events):
-    """只发送进度，不读写媒体。每段演示停顿都可以被取消唤醒。"""
-    stages = [("识别语言", 0), ("转写", 100)]
-    if bilingual:
-        stages.append(("翻译", 80))
-    stages.append(("写入字幕", 0))
-    units = sum(total or 1 for _, total in stages)
-    try:
-        for index, path in enumerate(files):
-            done = index * units
-            for stage, total in stages:
-                for count in range(0, total + 1, 5):
-                    if cancelled.is_set():
-                        return
-                    label = f"{stage} {count}/{total}" if total else stage
-                    percent = 100 * (done + count) / (len(files) * units)
-                    events.put(("progress", f"{label}　·　第 {index + 1}/{len(files)} 个　{path.name}", percent))
-                    if cancelled.wait(0.10 if total else 0.35):
-                        return
-                done += total or 1
-    except Exception:
-        events.put(("error", "演示中断，请重新点击“生成字幕”。", 0))
-    else:
-        events.put(("done", FINISHED, 100))
-    finally:
-        # 即使从等待中提前返回，主线程也一定能收到结束信号。
-        events.put(("stopped", "", 0))
 
 
 class SubtitleWindow:
@@ -49,7 +21,9 @@ class SubtitleWindow:
         self.worker = None
         self.cancelled = threading.Event()
         self.events = queue.Queue()
-        root.title("字幕工具（演示）")
+        self.received_result = False
+        self.closing = False
+        root.title("字幕工具")
         root.tk.call("::msgcat::mclocale", "zh_cn")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.report_callback_exception = self.callback_error
@@ -97,8 +71,9 @@ class SubtitleWindow:
 
         ttk.Separator(body).grid(row=4, column=0, sticky="ew")
         self.status = tk.StringVar(root, READY)
-        ttk.Label(body, textvariable=self.status, width=1, anchor="w").grid(
-            row=5, column=0, sticky="ew", pady=(12, 5))
+        status_line = ttk.Label(body, textvariable=self.status, width=1, anchor="w", justify="left")
+        status_line.grid(row=5, column=0, sticky="ew", pady=(12, 5))
+        status_line.bind("<Configure>", lambda event: status_line.configure(wraplength=event.width))
         self.progress = ttk.Progressbar(body, maximum=100)
         self.progress.grid(row=6, column=0, sticky="ew")
         actions = ttk.Frame(body)
@@ -137,8 +112,10 @@ class SubtitleWindow:
         return "copy"
 
     def choose_files(self):
+        patterns = tuple(f"*{ext}" for suffix in sorted(MEDIA_SUFFIXES)
+                         for ext in (suffix, suffix.upper()))
         paths = filedialog.askopenfilenames(parent=self.root, title="选择视频或音频",
-                                            filetypes=[("视频和音频", "*.mp4 *.MP4 *.mp3 *.MP3 *.wav *.WAV"),
+                                            filetypes=[("视频和音频", patterns),
                                                        ("所有文件", "*")])
         self.add_files(paths)
 
@@ -154,7 +131,7 @@ class SubtitleWindow:
                 self.files.insert("", "end", iid=str(path), values=(path.name, str(path.parent)))
         self.list_changed()
         if skipped:
-            self.status.set(f"跳过 {skipped} 项。请选择本机的 MP4、MP3 或 WAV 文件。")
+            self.status.set(f"跳过 {skipped} 项。请选择本机的 {MEDIA_FORMATS} 文件。")
 
     def remove_files(self, rows):
         if self.worker is None:
@@ -170,10 +147,11 @@ class SubtitleWindow:
     def refresh_controls(self, _event=None):
         idle = self.worker is None
         has_files = bool(self.files.get_children())
+        can_cancel = not idle and not self.received_result and not self.cancelled.is_set()
         for button, enabled in ((self.choose, idle), (self.toggle, idle),
                                 (self.clear, idle and has_files), (self.generate, idle and has_files),
                                 (self.remove, idle and bool(self.files.selection())),
-                                (self.cancel, not idle and not self.cancelled.is_set())):
+                                (self.cancel, can_cancel)):
             button.state(["!disabled"] if enabled else ["disabled"])
         self.model.configure(state="readonly" if idle else "disabled")
 
@@ -181,16 +159,20 @@ class SubtitleWindow:
         files = tuple(Path(row) for row in self.files.get_children())
         if not files or self.worker is not None:
             return
+        self.received_result = False
         self.cancelled.clear()
         self.progress["value"] = 0
-        self.status.set("正在准备演示…")
-        self.worker = threading.Thread(target=demo_worker,
-                                       args=(files, self.bilingual.get(), self.cancelled, self.events))
+        self.status.set("正在准备字幕…")
+        self.worker = threading.Thread(
+            target=run_job, args=(files,),
+            kwargs=dict(model=self.model.get(), bilingual=self.bilingual.get(),
+                        cancelled=self.cancelled, events=self.events),
+        )
         try:
             self.worker.start()
         except RuntimeError:
             self.worker = None
-            self.status.set("演示未能启动，请重新点击“生成字幕”。")
+            self.status.set("任务未能启动，请重新点击“生成字幕”。")
             return
         self.refresh_controls()
         self.poll()
@@ -205,19 +187,27 @@ class SubtitleWindow:
             if kind == "stopped":
                 self.worker.join()
                 self.worker = None
-                if self.cancelled.is_set():
+                if self.closing:
+                    self.root.destroy()
+                    return
+                if self.cancelled.is_set() and not self.received_result:
                     self.progress["value"] = 0
                     self.status.set(CANCELLED)
                 self.refresh_controls()
                 return
-            if not self.cancelled.is_set():
-                self.progress["value"] = value
-                self.status.set(message)
+            if kind in ("done", "error"):
+                self.received_result = True
+                self.cancel.state(["disabled"])
+            elif kind != "progress" or self.cancelled.is_set() or self.received_result:
+                continue
+            self.progress["value"] = value
+            self.status.set(message)
 
     def cancel_run(self):
         if self.worker is not None:
             self.cancelled.set()
-            self.status.set("正在取消…")
+            if not self.received_result:
+                self.status.set("正在取消…")
             self.refresh_controls()
 
     def callback_error(self, exc_type, exc_value, traceback):
@@ -225,76 +215,173 @@ class SubtitleWindow:
 
     def close(self):
         if self.worker is not None:
-            self.cancelled.set()
-            self.worker.join()
+            self.closing = True
+            self.cancel_run()
+            return
         self.root.destroy()
 
 
 def self_test(root):
     """在虚拟显示上驱动真实控件和 after 回调。"""
+    import re
+    import shutil
+    import subprocess
     import tempfile
     import time
     from types import SimpleNamespace
     from unittest.mock import patch
 
+    project = Path(__file__).resolve().parent
     root.withdraw()
     app = SubtitleWindow(root)
+    history = []
+    app.status.trace_add("write", lambda *_: history.append(app.status.get()))
 
-    def wait_until(predicate):
-        deadline = time.monotonic() + 10
+    def wait_until(predicate, step):
+        # 每条新状态都重新计时，慢机器可在每个模型阶段花足两分钟。
+        last_event = len(history)
+        deadline = time.monotonic() + 120
         while not predicate():
-            if time.monotonic() > deadline:
-                raise AssertionError("等待界面更新超时")
+            if len(history) != last_event:
+                last_event = len(history)
+                deadline = time.monotonic() + 120
+            if time.monotonic() >= deadline or app.worker is None:
+                raise AssertionError(f"等候{step}时未能继续，最后状态为「{app.status.get()}」")
             root.update()
-            time.sleep(0.005)
+            time.sleep(0.01)
 
-    try:
-        with tempfile.TemporaryDirectory(prefix="课程资料 ") as directory:
-            folder = Path(directory)
-            first = folder / "第 1 课 English intro.MP4"
-            second = folder / "习题.wav"
-            for path in (first, second):
-                path.touch()
-            assert app.model.get() == "base" and app.bilingual.get(), "默认设置不符"
+    def counts(message):
+        if "无复核项" in message:
+            return 0, 0
+        match = re.search(r"复核 (\d+) 项，提示 (\d+) 项", message)
+        assert match, f"缺少复核汇总：{message}"
+        return tuple(map(int, match.groups()))
+
+    def compare_bilingual(media):
+        started = time.monotonic()
+        history.clear()
+        app.generate.invoke()
+        wait_until(lambda: app.worker is None, "生成字幕")
+        gui_time = time.monotonic() - started
+        message = app.status.get()
+        srt = media.with_suffix(".en-zh.srt")
+        assert srt.name in message and app.progress["value"] == 100, f"完成状态有误：{message}"
+        stages = [line.split("　")[0].split()[0] for line in history if "　·　" in line]
+        assert list(dict.fromkeys(stages)) == ["提取音频", "识别语言", "转写", "翻译", "写入字幕"], (
+            f"后台阶段有误：{stages}")
+        for path in (srt, media.with_suffix(".en-zh.txt")):
+            assert path.is_file(), f"字幕未写入：{path.name}"
+            content = path.read_text(encoding="utf-8")
+            assert re.search(r"[a-zA-Z]{2,}", content) and re.search(r"[一-鿿]", content), (
+                f"{path.name} 缺少英文或中文")
+        gui_counts = counts(message)
+
+        # 同一路径直接交给 CLI，覆盖的只是此用例中已检查过的临时字幕。
+        started = time.monotonic()
+        cmd = [sys.executable, str(project / "subtitle_tool.py"), str(media), "--bilingual", "--force"]
+        try:
+            cli = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"{media.name} 的 CLI 对照超时") from None
+        assert cli.returncode == 0, f"CLI 生成失败：{cli.stderr.strip()}"
+        cli_counts = counts(cli.stdout)
+        assert gui_counts == cli_counts, f"{media.name} 的 GUI {gui_counts} 与 CLI {cli_counts} 不一致"
+        print(f"{media.name} 通过，GUI {gui_time:.2f} 秒 {gui_counts}，"
+              f"CLI {time.monotonic() - started:.2f} 秒 {cli_counts}（复核，提示）。", flush=True)
+
+    # 在 Tk 读到真实终态事件前插入一次点击，稳定覆盖落盘/报错与界面刷新之间的竞态。
+    next_event = app.events.get_nowait
+
+    def cancel_before_result():
+        event = next_event()
+        if event[0] in ("done", "error"):
+            app.cancel.invoke()
+        return event
+
+    with tempfile.TemporaryDirectory(prefix="字幕自测 ") as directory:
+        folder = Path(directory) / "课程资料"
+        folder.mkdir()
+        first = folder / "第 1 课.wav"
+        shutil.copyfile(project / "samples/jfk-opening.wav", first)
+        try:
+            started = time.monotonic()
+            assert app.model.get() == "base" and app.bilingual.get(), "默认模型或双语开关有误"
             assert app.generate.instate(["disabled"]), "空列表应禁用生成"
-            with patch.object(filedialog, "askopenfilenames", return_value=(str(first),)):
+            with patch.object(filedialog, "askopenfilenames", return_value=(str(first),)) as choose:
                 app.choose.invoke()
-            dropped = SimpleNamespace(data=f"{{{first}}} {{{second}}}")
-            app.on_drop(dropped)
-            assert app.files.get_children() == (str(first), str(second)), "选择文件或拖放路径解析失败"
+            patterns = choose.call_args.kwargs["filetypes"][0][1]
+            for suffix in MEDIA_SUFFIXES:
+                assert f"*{suffix}" in patterns and f"*{suffix.upper()}" in patterns, f"选择框缺少 {suffix}"
+            second = Path(directory) / "习题 2.M4A"
+            second.touch()
+            app.on_drop(SimpleNamespace(data=f"{{{first}}} {{{second}}}"))
+            assert app.files.get_children() == (str(first), str(second)), "选择、拖放或重复文件过滤失败"
+            app.add_files([directory])
+            assert "跳过 1 项" in app.status.get() and MEDIA_FORMATS in app.status.get(), "格式提示有误"
             app.files.selection_set(str(second))
             root.update()
             app.remove.invoke()
             assert app.files.get_children() == (str(first),), "移除文件失败"
-
-            stages = []
-            app.status.trace_add("write", lambda *_: stages.append(app.status.get().split("　")[0]))
-            app.generate.invoke()
-            wait_until(lambda: "转写 5/100" in stages)
-            worker = app.worker
-            app.cancel.invoke()
-            wait_until(lambda: app.worker is None)
-            assert not worker.is_alive() and app.status.get() == CANCELLED, "取消失败"
-            assert app.generate.instate(["!disabled"]) and app.progress["value"] == 0, "取消后未复位"
-            assert set(folder.iterdir()) == {first, second}, "取消后有文件残留"
-
-            stages.clear()
-            app.generate.invoke()
-            wait_until(lambda: app.worker is None)
-            milestones = ["识别语言", "转写 0/100", "转写 100/100", "翻译 0/80", "翻译 80/80", "写入字幕", FINISHED]
-            assert [s for s in stages if s in milestones] == milestones, "双语阶段顺序有误"
-            assert app.status.get() == FINISHED and app.progress["value"] == 100, "完成状态有误"
-            app.toggle.invoke()
-            stages.clear()
-            app.generate.invoke()
-            wait_until(lambda: app.worker is None)
-            assert FINISHED in stages and not any(s.startswith("翻译") for s in stages), "单语演示阶段有误"
-            assert set(folder.iterdir()) == {first, second}, "完成后有文件残留"
             app.clear.invoke()
             assert not app.files.get_children() and app.generate.instate(["disabled"]), "清空失败"
-    finally:
-        app.close()
-    print("自测通过：添加、移除、清空、取消后重跑、双语与单语进度、无输出文件。")
+            print(f"默认设置、文件格式、添加/移除/清空通过，{time.monotonic() - started:.2f} 秒。", flush=True)
+
+            app.add_files([first])
+            started = time.monotonic()
+            with patch.object(tempfile, "tempdir", str(folder)):
+                app.generate.invoke()
+                wait_until(lambda: any(s.startswith("识别语言") for s in history), "识别语言")
+                worker = app.worker
+                app.cancel.invoke()
+                assert app.status.get() == "正在取消…" and app.generate.instate(["disabled"]), "提前报停"
+                wait_until(lambda: app.worker is None, "取消")
+            assert not worker.is_alive() and app.status.get() == CANCELLED, "取消未结束"
+            assert app.generate.instate(["!disabled"]) and app.progress["value"] == 0, "取消后未复位"
+            assert set(folder.iterdir()) == {first}, "取消后留下字幕或暂存目录"
+            print(f"中途取消通过，{time.monotonic() - started:.2f} 秒，目录只剩输入文件。", flush=True)
+            compare_bilingual(first)
+
+            app.clear.invoke()
+            faraday = folder / "faraday-candle-lecture3.wav"
+            shutil.copyfile(project / "samples/long-sample" / faraday.name, faraday)
+            app.add_files([faraday])
+            with patch.object(app.events, "get_nowait", cancel_before_result):
+                compare_bilingual(faraday)
+            assert "正在取消…" in history, "未触发落盘后的迟到取消"
+
+            started = time.monotonic()
+            app.clear.invoke()
+            app.add_files([second])  # 空音频会让真实解码器报错。
+            with patch.object(app.events, "get_nowait", cancel_before_result):
+                app.generate.invoke()
+                wait_until(lambda: app.worker is None, "解码报错")
+            assert "请确认文件能正常播放" in app.status.get(), f"解码报错缺少下一步：{app.status.get()}"
+            print(f"迟到取消保留报错通过，{time.monotonic() - started:.2f} 秒。", flush=True)
+
+            started = time.monotonic()
+            app.clear.invoke()
+            app.add_files([first])
+            app.toggle.invoke()
+            history.clear()
+            app.generate.invoke()
+            wait_until(lambda: app.worker is None, "生成原文字幕")
+            numbered = first.with_name(f"{first.stem} (1).srt")
+            assert numbered.is_file() and numbered.name in app.status.get(), "未显示另存的原文字幕名"
+            assert not any(s.startswith("翻译") for s in history), "关闭双语后仍进入翻译阶段"
+            print(f"单语开关与重名另存通过，{time.monotonic() - started:.2f} 秒。", flush=True)
+
+            started = time.monotonic()
+            history.clear()
+            app.generate.invoke()
+            wait_until(lambda: any(s.startswith("提取音频") for s in history), "开始提取音频")
+            closing_worker = app.worker
+        finally:
+            app.close()
+            if app.worker is not None:
+                root.mainloop()  # 失败时也等模型退出，再让临时目录清理。
+        assert app.cancelled.is_set() and not closing_worker.is_alive(), "关窗后任务仍在运行"
+        print(f"任务中关窗通过，{time.monotonic() - started:.2f} 秒。", flush=True)
+    print("字幕窗口自测通过。")
 
 
 def main():
@@ -308,7 +395,7 @@ def main():
     except tk.TclError:
         print("无法打开字幕窗口，请在图形桌面运行，或用虚拟显示运行自测。", file=sys.stderr)
         return 1
-    except AssertionError as error:
+    except (AssertionError, OSError) as error:
         print(f"自测失败：{error}", file=sys.stderr)
         return 1
     return 0

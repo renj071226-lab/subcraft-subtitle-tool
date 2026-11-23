@@ -10,6 +10,8 @@ import sys
 import tempfile
 import wave
 
+MEDIA_SUFFIXES = {'.mp4', '.mp3', '.wav', '.m4a', '.flac', '.mkv', '.mov'}
+MEDIA_FORMATS = 'MP4、MP3、WAV、M4A、FLAC、MKV 或 MOV'
 PROJECT_DIR = Path(__file__).resolve().parent
 CACHE_DIR = PROJECT_DIR / '.hf-cache'
 os.environ['HF_HOME'] = str(CACHE_DIR)
@@ -18,6 +20,14 @@ os.environ['HF_HUB_CACHE'] = str(CACHE_DIR / 'hub')
 
 class UserError(Exception):
     """可以直接显示给用户的错误。"""
+
+
+class AsrModelError(UserError):
+    """识别模型无法加载。"""
+
+
+class TranslationModelError(UserError):
+    """离线翻译模型缺失或无法读取。"""
 
 
 def timestamp(seconds: float) -> str:
@@ -37,7 +47,7 @@ def load_asr(model_name):
         return WhisperModel(model_name, device='cpu', compute_type='int8',
                             download_root=str(CACHE_DIR / 'hub'))
     except (ValueError, RuntimeError, OSError):
-        raise UserError(
+        raise AsrModelError(
             f'无法加载识别模型 {model_name}。请检查模型名称或本地目录；'
             '首次使用需要联网下载权重。') from None
 
@@ -59,6 +69,7 @@ def write_original(media, segments, duration):
     print(f'原文已写入（{len(cues)} 条）\n{srt_path}\n{txt_path}', flush=True)
     if not cues:
         print('没有识别到人声，原文文件为空。请确认所选文件里有讲话声。', file=sys.stderr)
+    return len(cues)
 
 
 def check_outputs(paths, force):
@@ -107,33 +118,70 @@ def publish_pair(paths, result, force):
             shutil.rmtree(staging)
 
 
-def write_bilingual(paths, rows, duration, model_dir, force):
+class _TranslationProgress:
+    """按本地翻译器的批大小计数，包含拆句后追加的待译片段。"""
+
+    def __init__(self, translator, progress):
+        self.translator = translator
+        self.progress = progress
+        self.done = self.total = 0
+        self.callback_error = None
+
+    def report(self):
+        try:
+            self.progress('翻译', self.done, self.total)
+        except Exception as exc:
+            # 双语模块会把翻译器异常统一包装成 SubtitleError。在调用边界还原。
+            self.callback_error = exc
+            raise
+
+    def translate(self, request):
+        self.total += len(request)
+        self.report()
+        translations = []
+        for start in range(0, len(request), 8):
+            batch = self.translator.translate(request[start:start + 8])
+            translations.extend(batch)
+            self.done += len(batch)
+            self.report()
+        return translations
+
+
+def write_bilingual(paths, rows, duration, model_dir, force, *, progress=None, before_write=None):
     from bilingual_subtitles import SubtitleError, build_bilingual_subtitles
     from translation import DEFAULT_MODEL, LocalTranslator
 
+    if model_dir is not None:
+        model_dir = os.fspath(model_dir)
     if model_dir and ('://' in model_dir or model_dir.startswith(('//', '\\\\'))):
         raise UserError('--translation-model 需要本机目录。请填写离线模型解压后所在的文件夹路径。')
     path = Path(model_dir).expanduser() if model_dir else DEFAULT_MODEL
     try:
         translator = LocalTranslator(path)
     except FileNotFoundError as exc:
-        raise UserError(str(exc)) from None
+        raise TranslationModelError(str(exc)) from None
     except (OSError, ValueError, RuntimeError):
-        raise UserError(f'无法读取翻译模型 {path}。请重新解压完整离线包再试。') from None
+        raise TranslationModelError(f'无法读取翻译模型 {path}。请重新解压完整离线包再试。') from None
+    if progress is not None:
+        translator = _TranslationProgress(translator, progress)
     try:
         result = build_bilingual_subtitles(rows, duration * 1000, translator)
     except SubtitleError as exc:
+        if progress is not None and translator.callback_error is not None:
+            raise translator.callback_error from None
         raise UserError(str(exc)) from None
 
     # Some cues deliberately have a review note in place of a translation.
     held = {item.cue_id for item in result.review_items
             if item.kind in {'可疑尾句', '术语待核对', '译文待核对'}}
     print(f'翻译完成，{len(result.cues) - len(held)} 条有译文，{len(held)} 条保留英文待核对。', flush=True)
+    if before_write is not None:
+        before_write()
     publish_pair(paths, result, force)
     print(f'双语字幕已写入（{len(result.cues)} 条）\n{paths[0]}\n{paths[1]}')
     if not result.review_items:
         print('无复核项')
-        return
+        return 0, 0
     reviews = [item for item in result.review_items if item.level == '复核']
     print(f'复核 {len(reviews)} 项，提示 {len(result.review_items) - len(reviews)} 项。')
     numbers = {cue.cue_id: i for i, cue in enumerate(result.cues, 1)}
@@ -141,11 +189,20 @@ def write_bilingual(paths, rows, duration, model_dir, force):
         number = numbers.get(item.cue_id)
         label = f'字幕 {number}' if number is not None else f'原片段 {item.cue_id}（已舍弃）'
         print(f'  {label} · {item.kind}：{item.reason}')
+    return len(reviews), len(result.review_items) - len(reviews)
 
 
 def transcribe(media: Path, model_name: str, language: str, *, bilingual=False,
-               translation_model=None, force=False) -> None:
-    paths = media.with_suffix('.en-zh.srt'), media.with_suffix('.en-zh.txt')
+               translation_model=None, force=False, progress=None, output_dir=None):
+    """返回本次的语言、实际字幕类型、原文条数和复核计数。total 为 0 表示总数未知。"""
+    output = media if output_dir is None else Path(output_dir) / media.name
+    paths = output.with_suffix('.en-zh.srt'), output.with_suffix('.en-zh.txt')
+
+    def report(stage, done=0, total=0):
+        if progress is not None:
+            progress(stage, done, total)
+
+    report('提取音频')
     if bilingual and language == 'en':
         check_outputs(paths, force)
     with tempfile.TemporaryDirectory(prefix='subtitle-tool-') as directory:
@@ -159,6 +216,7 @@ def transcribe(media: Path, model_name: str, language: str, *, bilingual=False,
         with wave.open(str(audio)) as wav:
             duration = wav.getnframes() / wav.getframerate()
         print('音频已提取，开始识别。', flush=True)
+        report('识别语言')
         model = load_asr(model_name)
         if model.model.is_multilingual and language != 'auto' and language not in model.supported_languages:
             raise UserError(f'当前识别模型不支持语言代码 {language}。请检查 --language，或用 auto 自动检测。')
@@ -168,17 +226,33 @@ def transcribe(media: Path, model_name: str, language: str, *, bilingual=False,
         )
         # 只转写一次：生成器消费后留成列表，原文和双语共用同一批片段，
         # 两份字幕的文本和时间才不会各说各话。
-        segments = list(segments)
+        report('转写')
+        if progress is None:
+            segments = list(segments)
+        else:
+            collected = []
+            for segment in segments:
+                collected.append(segment)
+                report('转写', len(collected))
+            segments = collected
+            report('转写', len(segments), len(segments))
         english = language in {'auto', 'en'} and info.language == 'en'
         print(f'识别语言：{info.language}（{info.language_probability:.1%}）', flush=True)
         if bilingual and english:
             check_outputs(paths, force)
-        write_original(media, segments, duration)
-        if not bilingual:
-            return
-        if not english:
-            print(f'原文语言代码为 {info.language}。双语目前只支持英语转中文，本次只生成原文。')
-            return
+        summary = dict(language=info.language, bilingual=bilingual and english, review=0, hint=0)
+
+        def save_original():
+            report('写入字幕')
+            summary['cues'] = write_original(output, segments, duration)
+
+        # CLI 即使翻译失败也交付原文；可取消的任务到最后一个写入边界才落盘。
+        if progress is None or not summary['bilingual']:
+            save_original()
+        if not summary['bilingual']:
+            if bilingual:
+                print(f'原文语言代码为 {info.language}。双语目前只支持英语转中文，本次只生成原文。')
+            return summary
 
         rows = [{
             'id': str(index), 'text': segment.text,
@@ -188,7 +262,11 @@ def transcribe(media: Path, model_name: str, language: str, *, bilingual=False,
         } for index, segment in enumerate(
             (s for s in segments if ' '.join(s.text.split()) and s.start < duration), 1)]
         print(f'英语识别完成（{len(rows)} 个片段），开始翻译。', flush=True)
-        write_bilingual(paths, rows, duration, translation_model, force)
+        report('翻译')
+        summary['review'], summary['hint'] = write_bilingual(
+            paths, rows, duration, translation_model, force, progress=progress,
+            before_write=save_original if progress is not None else None)
+        return summary
 
 
 class ChineseParser(argparse.ArgumentParser):
@@ -198,7 +276,7 @@ class ChineseParser(argparse.ArgumentParser):
 
 def main() -> int:
     parser = ChineseParser(description=__doc__)
-    parser.add_argument('media', type=Path, help='MP4、MP3 或 WAV 文件')
+    parser.add_argument('media', type=Path, help=f'{MEDIA_FORMATS} 文件')
     parser.add_argument('--model', default='base', help='本地识别模型名称或目录，默认 base')
     parser.add_argument('--language', default='auto', help='原文语言代码，如 en、zh，默认自动检测')
     parser.add_argument('--bilingual', action='store_true', help='为英语音视频另存英中双语字幕')
@@ -209,8 +287,8 @@ def main() -> int:
         media = args.media.expanduser().resolve()
         if not media.is_file():
             raise UserError(f'找不到输入文件 {media}。请检查文件路径。')
-        if media.suffix.lower() not in {'.mp4', '.mp3', '.wav'}:
-            raise UserError('请选择 MP4、MP3 或 WAV 文件。')
+        if media.suffix.lower() not in MEDIA_SUFFIXES:
+            raise UserError(f'请选择 {MEDIA_FORMATS} 文件。')
         if not shutil.which('ffmpeg'):
             raise UserError('找不到 ffmpeg。请安装它并将其加入 PATH。')
         transcribe(media, args.model, args.language.lower(), bilingual=args.bilingual,
