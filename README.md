@@ -1,4 +1,4 @@
-# Local subtitle generator — Milestones 1–2
+# Local subtitle generator — Milestones 1–3
 
 A small Python CLI that turns MP4, MP3, or WAV speech into UTF-8 SRT subtitles
 and a plain TXT transcript next to the input. System ffmpeg extracts mono 16 kHz
@@ -12,6 +12,11 @@ review summary (items to re-check, e.g. over-long cues or split fallbacks).
 Translation runs locally with an OPUS-MT model converted to CTranslate2 INT8 —
 no key, no network at run time. Non-English audio is not translated; the CLI
 says so in Chinese and only writes the original subtitles.
+
+Milestone 3 adds a small graphical window on top of the same engine: drag a
+video in, pick a model, press one button, and watch the stages go by in Chinese.
+No player, no subtitle editor, no queue management — one window, one job at a
+time, subtitles next to the video.
 
 ## Install
 
@@ -30,6 +35,31 @@ The CLI enforces this project's `.hf-cache` for Hugging Face model downloads,
 regardless of the calling directory. `.venv` and model/cache files are gitignored.
 `requirements-lock.txt` records the complete environment used for the smoke test;
 use it instead of requirements.txt to reproduce those dependency versions.
+Drag and drop in the window needs the optional `tkinterdnd2` package
+(`python -m pip install tkinterdnd2`); without it the window still opens and
+the "选择文件" button works.
+
+## Graphical window (M3)
+
+```bash
+python gui.py
+```
+
+Drag one or more videos onto the window (or use "选择文件"), leave the model on
+`base` and "生成双语字幕" ticked, and press "生成字幕". The window shows each
+stage in Chinese ("提取音频 / 识别语言 / 转写 / 翻译 / 写入字幕") with counts,
+and finishes with the file name plus the review summary, for example
+"已生成双语字幕：第 1 课.en-zh.srt（复核 0 项，提示 3 项）". Subtitles are
+written next to the video; rerunning a file that already has subtitles saves
+the new set as `第 1 课 (1).srt` instead of overwriting. "取消" stops the job
+and leaves no half-written subtitles. Non-English audio only produces the
+original subtitles, with a Chinese note saying why. If the translation model is
+missing, the window still delivers the original subtitles first and then says
+in Chinese to re-extract the complete offline package. If the model takes a
+while to load, the status line says so ("模型第一次加载比较慢，还在跑，请稍等")
+instead of looking stuck. A 10-second English sample finishes in about 6 seconds
+on a shared-CPU server VM from a cold start, well inside the 30-second target;
+on the reference MacBook it took about 3 seconds.
 
 ## Usage
 
@@ -100,14 +130,15 @@ HF_HUB_OFFLINE=1 python subtitle_tool.py samples/jfk-opening.wav
 HF_HUB_OFFLINE=1 python subtitle_tool.py samples/jfk-opening.wav --bilingual
 ```
 
-Full acceptance results are in `samples/M2-ACCEPTANCE.md`, including edge cases
-(leading silence, mid-sentence cut, trailing pause, repeated segment), a French
-recording (auto-detected, not translated), read-only output and different working
-directory checks, and a 90-second public-domain science lecture (Faraday,
-*The Chemical History of a Candle*, Lecture III) run end to end in both modes.
-Measured on a 4-vCPU server VM (not a laptop): the 90-second lecture took about
-14 seconds bilingual with 453 MiB peak child RSS. Laptop timing (4-core/8 GB,
-no GPU) is still untested — see the acceptance record's remaining items.
+Full acceptance results are in `samples/M2-ACCEPTANCE.md` (CLI, edge cases,
+French audio, read-only output, different working directory, and a 90-second
+public-domain science lecture) and `samples/M3-ACCEPTANCE.md` (graphical window:
+10-second sample inside the 30-second target, Chinese/space paths, cancel
+without leftovers, offline run, missing-model fallback, non-English note,
+different working directory, and a real read-only directory). Measured on a
+4-vCPU server VM (not a laptop): the 90-second lecture took about 14 seconds
+bilingual with 453 MiB peak child RSS. Laptop timing (4-core/8 GB, no GPU) is
+still untested — see the acceptance record's remaining items.
 
 [RESEARCH.md](RESEARCH.md) records the GitHub comparison, license considerations,
 implementation decision, and any execution failures. Nothing is published by this tool.

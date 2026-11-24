@@ -124,8 +124,20 @@ def run_job(files, model='base', bilingual=True, cancelled=None, events=None, *,
             current_stage = '写入字幕'
             with tempfile.TemporaryDirectory(dir=media.parent, prefix='.subtitle-job-') as staging:
                 directory = Path(staging)
-                result = transcribe(media, model, 'auto', bilingual=bilingual, progress=progress,
-                                    translation_model=translation_model, output_dir=directory)
+                try:
+                    result = transcribe(media, model, 'auto', bilingual=bilingual, progress=progress,
+                                        translation_model=translation_model, output_dir=directory)
+                except TranslationModelError:
+                    if not bilingual:
+                        raise
+                    # CLI 即使翻译失败也交付原文；GUI 补跑一轮原文再报错，不让用户等半天空手而归。
+                    result = transcribe(media, model, 'auto', bilingual=False, progress=progress,
+                                        translation_model=translation_model, output_dir=directory)
+                    path = _publish(media, directory, result['bilingual'], cancelled)
+                    events.put(('error',
+                                f'缺少翻译模型，请重新解压完整离线包再试。'
+                                f'已先生成原文字幕：{path.name}', 0))
+                    return
                 path = _publish(media, directory, result['bilingual'], cancelled)
             completed.append(_finished_file(path, result, bilingual))
             reviews += result['review']
@@ -260,9 +272,13 @@ def _self_test():
 
     def missing_model(media):
         history = job(media, translation_model=media.parent / '缺失模型')
-        assert history[-2] == ('error', '缺少翻译模型，请重新解压完整离线包再试。', 0), history
-        assert set(media.parent.iterdir()) == {media}
-        return history[-2][1]
+        kind, message, _ = history[-2]
+        assert kind == 'error', history
+        assert message.startswith('缺少翻译模型，请重新解压完整离线包再试。'), history
+        assert '已先生成原文字幕' in message and media.with_suffix('.srt').name in message, history
+        assert set(media.parent.iterdir()) == {media, media.with_suffix('.srt'), media.with_suffix('.txt')}
+        assert not list(media.parent.glob('*.en-zh.*'))
+        return message
 
     def french(media):
         shutil.copyfile(root / 'samples/edge-cases/non-english-fr.wav', media)

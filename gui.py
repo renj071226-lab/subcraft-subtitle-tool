@@ -3,6 +3,7 @@
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
@@ -13,6 +14,8 @@ from subtitle_tool import MEDIA_FORMATS, MEDIA_SUFFIXES
 READY = "先添加视频或音频，再点“生成字幕”。"
 CANCELLED = "已取消，可以重新生成。"
 DROP_FALLBACK = "拖放不可用，请点“选择文件”"
+# 识别模型加载时进度条不动的容忍时间；超过就告诉用户还在跑，别以为卡死了。
+SLOW_STAGE_SECONDS = 5
 
 
 class SubtitleWindow:
@@ -23,6 +26,7 @@ class SubtitleWindow:
         self.events = queue.Queue()
         self.received_result = False
         self.closing = False
+        self._last_progress = (time.monotonic(), "")
         root.title("字幕工具")
         root.tk.call("::msgcat::mclocale", "zh_cn")
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -182,6 +186,13 @@ class SubtitleWindow:
             try:
                 kind, message, value = self.events.get_nowait()
             except queue.Empty:
+                if (self.worker is not None and not self.received_result
+                        and not self.cancelled.is_set()):
+                    at, label = self._last_progress
+                    if (label.startswith("识别语言")
+                            and time.monotonic() - at > SLOW_STAGE_SECONDS
+                            and "还在跑" not in self.status.get()):
+                        self.status.set(label + "（模型第一次加载比较慢，还在跑，请稍等）")
                 self.root.after(40, self.poll)
                 return
             if kind == "stopped":
@@ -200,6 +211,7 @@ class SubtitleWindow:
                 self.cancel.state(["disabled"])
             elif kind != "progress" or self.cancelled.is_set() or self.received_result:
                 continue
+            self._last_progress = (time.monotonic(), message)
             self.progress["value"] = value
             self.status.set(message)
 
@@ -339,7 +351,9 @@ def self_test(root):
             assert app.generate.instate(["!disabled"]) and app.progress["value"] == 0, "取消后未复位"
             assert set(folder.iterdir()) == {first}, "取消后留下字幕或暂存目录"
             print(f"中途取消通过，{time.monotonic() - started:.2f} 秒，目录只剩输入文件。", flush=True)
-            compare_bilingual(first)
+            with patch.object(sys.modules[__name__], "SLOW_STAGE_SECONDS", 0.5):
+                compare_bilingual(first)
+            assert any("还在跑" in line for line in history), "模型加载久候提示未出现"
 
             app.clear.invoke()
             faraday = folder / "faraday-candle-lecture3.wav"
