@@ -19,6 +19,7 @@ protobuf==7.36.2
 PyYAML==6.0.3
 sentencepiece==0.2.3
 tokenizers==0.23.3
+tkinterdnd2==0.7.0
 tqdm==4.70.1
 truststore==0.10.5
 typing_extensions==4.16.0

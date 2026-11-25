@@ -1,0 +1,114 @@
+# M4 计划：打包交付（小白能装、能验、敢买）
+
+调研日期：2026-11-25。本轮只做调研和计划，不写打包脚本、不改产品代码。本计划由主代理写（省额度模式：七天窗口 90%，2026-11-27 11:58 北京时间才重置；本轮未派 Codex）。已先读工坊常驻检查清单、反思 #11；M3 已收尾，界面最小可用且验过。
+
+## 1. 为谁做、做到哪里
+
+第一受众不变：用普通 CPU 笔记本看英语网课的大学生，和刚起步的自媒体新手。他们怕折腾、怕装环境、怕命令行、怕下到病毒。M4 的成败标准只有一条：**一个从没用过命令行的人，下载一个 zip、解压、双击，就能在 30 秒内看到第一条双语字幕正在生成；而且全程知道这东西不是病毒、视频没上传、出了问题知道下一步找谁**。
+
+M4 只做交付：PyInstaller 打包、小白安装说明、模型交付方式、许可证合规包、定价与上架文案、演示视频脚本。**不做**播放器、字幕编辑器、批量队列、录音、账号登录。**不改** M2/M3 已验收的引擎与界面行为——打包只包一层壳，包坏了修包，不动引擎。
+
+前置提醒：打包前先让任杰在 Mac 上跑一遍 GUI 真机复核（反思 #11 的遗留：原生拖放、冷启动等待、只读提示）。那三件不等人——本轮计划先写，步骤 4 跨平台构建时再等他的复核结果；若复核发现界面问题，先修界面再出包。
+
+## 2. GitHub 优先：ScribeDrop 的打包做法（已逐行读过原文）
+
+| 参照 | 许可证 | 借什么 | 已核实到哪一步 |
+| --- | --- | --- | --- |
+| **ScribeDrop** [build_exe.bat](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/build_exe.bat) | MIT | 整套 PyInstaller 打包流程：`--noconfirm --onedir --windowed --name ScribeDrop --collect-all tkinterdnd2 faster_whisper ctranslate2 av --collect-data onnxruntime --exclude-module nvidia`，入口 `pyinstaller_entry.py`；事后 purge `cudnn64_*.dll` / `cublas*.dll` / `cudart64_*.dll` / `nvrtc*.dll`，并用 PowerShell 递归校验、残留一个就让构建失败；再把 `LICENSE` + `THIRD-PARTY-NOTICES.md` + `README.md` 复制进 `dist\ScribeDrop\`，让只下载 zip 的人也能看到许可文件 | 本轮已逐行读过 build_exe.bat 全文（133 行）；其注释明确写了两点：`--exclude-module nvidia` 拦不住 ctranslate2 wheel 自带的 cudnn DLL，必须事后删；PyAV 的 libx264/x265 **不能删**，删了 `import av` 直接失败，解码全灭，只能披露 |
+| **ScribeDrop** [THIRD-PARTY-NOTICES.md](https://github.com/DJsluxx/scribedrop/blob/v0.1.0/THIRD-PARTY-NOTICES.md) | MIT | 许可包的结构：§1 随包组件表（版本 + 许可 + 版权人）、§2 模型（只下载、不分发）、§3 FFmpeg 专节（摊开讲 PyAV wheel 里有 GPL 的 x264/x265、为什么删不掉、源码在哪）、§4 包内其他二进制（Intel OpenMP、PyInstaller bootloader 的 GPLv2+ 例外、微软运行库）、§5/§6 tkdnd 与 tkinterdnd2 许可原文 | 本轮已全文读过（293 行）；我们的 THIRD-PARTY-NOTICES.md 照这个骨架写，内容按本项目实测重填，不照抄数字 |
+| **ScribeDrop** [README](https://github.com/DJsluxx/scribedrop/tree/v0.1.0) | MIT | 面向小白的写法：SmartScreen 警告与杀毒误报摊开讲在前面（未签名的原因、点“更多信息 → 仍要运行”、用 SHA-256 自验、去 VirusTotal 扫、不信任就从源码装）；“首次使用下载一次模型、之后断网也能用”写明边界；系统要求表（最低 4GB 内存、磁盘约 1GB 应用 + 模型） | 本轮已读过相关章节；我们的安装说明照这个态度写，别只写“解压运行”四个字 |
+| **PyInstaller** 官方做法 | GPLv2+ 含 bootloader 例外 | `--onedir`（启动快、杀毒误报相对少）vs `--onefile`（单文件好看、每次启动要解包、误报更多）；`--windowed` 去控制台；`--collect-all` / `--collect-data` 收依赖数据；spec 文件优于一长串命令行（可进 git、改动留痕） | 步骤 2 试打包时再定 spec 还是命令行；ScribeDrop 用命令行 + bat，我们倾向 spec 文件进仓库 |
+
+## 3. 本轮实测：许可证与体积（数字都是本机量的，不是抄的）
+
+### 3.1 依赖许可证（.venv 里 METADATA 原文）
+
+| 组件 | 本轮实测版本 | 许可证 | 说明 |
+| --- | --- | --- | --- |
+| faster-whisper | 1.2.1 | MIT | METADATA `License: MIT` |
+| ctranslate2 | 4.9.0 | MIT | METADATA `License: MIT` |
+| onnxruntime | 1.32.0 | MIT | METADATA `License: MIT License` |
+| av（PyAV） | 16.0.1 | BSD-3-Clause | METADATA `License-Expression: BSD-3-Clause`；但 wheel 自带的 FFmpeg 库另计，见 3.2 |
+| sentencepiece | 0.2.3 | Apache-2.0 | METADATA `License-Expression: Apache-2.0` |
+| huggingface_hub | 2.4.0 | Apache-2.0 | METADATA `License: Apache-2.0` |
+| tokenizers | 0.23.3 | Apache-2.0 | METADATA 分类器 `Apache Software License` |
+| numpy | 2.5.5 | BSD-3-Clause 等混合 | METADATA `License-Expression: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0` |
+| tqdm（requirements-lock 有） | 4.70.1 | MPL-2.0 and MIT（ScribeDrop 表格所记；本轮未重验） | 步骤 3 写 THIRD-PARTY-NOTICES 时重验 |
+| tkinterdnd2 | **未安装** | MIT（M3 已核实链接）；tkdnd 为 BSD 风格许可，须原文附录 | **缺口**：本轮实测 `.venv` 里没有 tkinterdnd2，`requirements.txt` / `requirements-lock.txt` 里也没有；M3 的 GUI 在本机一直是降级模式（无拖放）跑的。步骤 2 必须先把它装进依赖、锁版本、再打包 |
+
+### 3.2 GPL 的雷：本轮在 Linux wheel 上也实测到了
+
+- `.venv/.../site-packages/av.libs/` 里确有 `libx264-*.so.165` 与 `libx265-*.so.215`（GPLv2+）。M3 只验过 Windows wheel 的 DLL，本轮补上 Linux：**两个平台的 PyAV wheel 都有 GPL 编解码库，删不掉**（ScribeDrop 注释已验证过删了就 `import av` 失败）。
+- 本机系统 ffmpeg 是 `--enable-gpl` 构建（含 `--enable-libx264` / `--enable-libx265`），与 M1 的记录一致。**结论不变：不捆绑 `ffmpeg.exe` / 系统 ffmpeg**，只靠 PyAV 解码，ffmpeg 仅作用户自备的后备。
+- 合规做法（照 ScribeDrop §3 的路子）：随包附 GPLv2 文本 + THIRD-PARTY-NOTICES.md 专节说明（x264/x265 在包里、未修改、源码地址、为什么删不掉）+ 源码索取说明；并在安装说明里写一句“想要完全不含 GPL 的版本，用源码安装方式”。
+- 另两处须署名：翻译模型 opus-mt-en-zh 是 CC-BY-4.0（M2 已核实：模型卡标 Apache-2.0、原生包 LICENSE 实为 CC-BY-4.0，以包内 LICENSE 为准）；Whisper 模型权重 MIT（Systran faster-whisper-* 仓库）。
+
+### 3.3 模型体积（决定交付方式的关键数字）
+
+| 模型 | 实测大小 | 是否随包 |
+| --- | --- | --- |
+| faster-whisper base（CT2 转换版，`.hf-cache/hub/blobs`） | 139 MB（单个 blob 139,000,000 字节级） | 待定，见决策 D3 |
+| opus-mt-en-zh CT2 INT8（`models/opus-mt-en-zh-ct2-int8`） | 82 MB（85,647,152 字节） | 待定，见决策 D3 |
+| opus-mt 原生包 + 原始 zip（`models/opus-mt-en-zh-original` / `opus-2020-07-17.zip`） | 299 MB + 276 MB | **不随包**：只是转换用的中间产物，交付前确认不进包 |
+| 两模型合计 | **约 221 MB** | — |
+| 参照：ScribeDrop 发布 ZIP 100.46 MB、解包 257.96 MB（**不含**模型，模型首次使用再下载） | — | 我们的应用本体（代码 + 依赖 + Python）预计同量级；若再捆 221 MB 模型，解包后约 470 MB，ZIP 约 250–300 MB |
+
+## 4. 决策记录（步骤 1 定，不先猜的已定完）
+
+1. **打包路线：PyInstaller `--onedir --windowed`，照 ScribeDrop 的清单来。** 入口 `gui.py`（已有 `if __name__ == "__main__"`）；收集 tkinterdnd2 / faster_whisper / ctranslate2 / av，onnxruntime 收数据，exclude nvidia，事后 purge CUDA DLL 并校验失败即停；LICENSE + THIRD-PARTY-NOTICES.md + README 复制进包。倾向写成 `subtitle-tool.spec` 进仓库（可复核、可复现），不用一长串命令行 + bat。`--onefile` 不用：启动慢、杀毒误报更多。
+2. **跨平台：本机 Linux 只能产 Linux 包；Windows 与 macOS 须另找构建机。** 候选：(a) GitHub Actions 免费 runner 上跑 PyInstaller，Windows + macOS 各出一份（步骤 2 先验证最小 workflow 能不能跑通）；(b) 任杰的 Mac 本地构建 macOS 版（他本来就要做 GUI 真机复核，可顺手一起做）。Linux 包只作试打包量体积用，不作为交付主力——目标买家是 Windows / Mac 大学生。**本轮不替他选，等步骤 2 的 Actions 验证结果再定。**
+3. **模型交付方式：三方案，步骤 2 量完体积再定，倾向 (a) 或 (c)。** (a) 全捆绑：两个模型都进 zip，开箱即用，符合 M3“模型随包提供、不静默下载”的约定，代价是 ZIP 约 250–300 MB，闲鱼附件 / 网盘分发都还能接受；(b) 首次运行下载：zip 只 100 MB 级（ScribeDrop 做法），但违背 M3 约定，且 Hugging Face 在国内直连不稳、新手看到下载失败只会以为软件坏了——**不倾向**；(c) 分包：应用 zip（约 100 MB）+ 模型 zip（约 150 MB 压缩后）分开发，安装说明教把模型解压到指定目录，首启检查缺模型时中文提示去哪下。步骤 2 先量 (a) 的真实 ZIP 体积与解压后大小，再拍板；拍板前不写安装说明里的下载链接。
+4. **许可合规包随包走，不只放仓库。** 随包文件：本项目 LICENSE（待定我们自己的许可，见下）、THIRD-PARTY-NOTICES.md（照 ScribeDrop §1–§6 骨架、按 3.1/3.2 实测重填）、GPLv2 文本（x264/x265 用）、CC-BY-4.0 署名（opus-mt 模型）、源码索取说明、README（安装说明）。**我们自己的代码用什么许可，步骤 3 定**：倾向 MIT（与 faster-whisper、ScribeDrop 一致；买家拿到源码也能改，但我们卖的是打包好的成品 + 教程 + 答疑，不是源码本身——定价文案里要把这点讲清楚，别让买家以为买断了代码）。
+5. **定价与上架：步骤 5 再定，先锁范围。** 反思 #1 的心理价位 9.9–29.9 元不变；ScribeDrop 的“没有什么可买的”提醒我们：上架文案必须先讲清“买到的是什么”（解压即用的包 + 双语字幕 + 安装说明 + 复核报告怎么用），再讲价格。演示视频脚本与上架文案都在步骤 5 写，步骤 1 不预写价格数字。
+6. **M4 前要定的两件事（反思 #11 遗留），步骤 2/3 顺带定，不另开里程碑：** 片段级回退（只把术语处留英文）与复核报告窗口内入口（至少加一个“打开字幕文件”按钮，#11 已记）。若试打包发现改动大，砍进 M4 步骤 3 的收尾清单，不扩成新功能；若只是小修，顺手做掉并写进验收记录。
+
+## 5. 下一轮实施：六步，逐个执行
+
+| 步骤 | 主要产出文件 | 内容与完成判据 |
+| --- | --- | --- |
+| 1：打包调研与计划 | 本计划 M4-PLAN.md | 读 ScribeDrop 打包脚本与许可文件原文；实测依赖许可与模型体积；定打包路线、跨平台方案、模型交付选项、许可包清单。本轮已完成。 |
+| 2：试打包（Linux）+ 跨平台验证 | `subtitle-tool.spec`、试打包记录 | 先把 tkinterdnd2 装进依赖并锁版本；PyInstaller `--onedir` 打出 Linux 包，xvfb 下跑 `--self-test` 与 JFK 10 秒双语轮，量 ZIP 体积与解包大小、冷启动耗时；再验证 GitHub Actions 最小 workflow（Windows + macOS runner 能否出包）。三方案模型交付在量完体积后拍板。判据：包能打开、能跑通、体积数字是量的不是估的。 |
+| 3：许可包 + 安装说明 | THIRD-PARTY-NOTICES.md、LICENSE、GPLv2 文本、README 安装章节 | 按 3.1/3.2 实测重填每一项（tqdm 等锁文件里有的要逐项重验）；安装说明写给从没用过命令行的人：解压、双击、SmartScreen/杀毒误报怎么办、SHA-256 自验、缺模型怎么办、视频不上传的说明。判据：一个没看过项目的人照着说明能装上、能出第一条字幕。 |
+| 4：跨平台出包 | Windows / macOS 交付包 | 按步骤 2 的结论出包；macOS 版等任杰真机复核（原生拖放、冷启动等待、只读提示）后再定稿。判据：两平台包各跑通 JFK 10 秒双语轮；复核数与 CLI 一致。 |
+| 5：定价 + 上架文案 + 演示脚本 | 定价建议、上架文案、演示视频脚本 | 定价落在 9.9–29.9 区间并讲清理由；上架文案先讲“买到什么”再讲价，写清包含什么、不包含什么（不含源码买断、不含一对一无限答疑）；演示脚本 60–90 秒：拖视频 → 点生成 → 出双语字幕 → 打开复核报告。判据：文案读起来像真人卖家，不像说明书。 |
+| 6：验收 | `samples/M4-ACCEPTANCE.md` | 干净机（或干净目录）解压即用、断网跑通、中文/空格路径、缺模型中文提示、非英语说明、取消无残留；README 同步 M4；成品打包进 `files/` 给任杰验货。判据：全部验收项有实测记录，不只写“已完成”。 |
+
+## 7. 步骤 2 试打包记录（2026-11-25，本轮；省额度模式，未派 Codex）
+
+### 7.1 构建本身：通了
+
+- 工具：PyInstaller 6.22.3（`.venv` 里新装；构建期依赖，不进 `requirements.txt`），tkinterdnd2 0.7.0（新装，并已补进 `requirements.txt` / `requirements-lock.txt`）。
+- 入口 `gui.py`，`--onedir`，收集 tkinterdnd2 / faster_whisper / ctranslate2 / av，onnxruntime 收数据，exclude nvidia；构建约 35 秒，一次成功。构建产物已沉淀为仓库里的 `subtitle-tool.spec`（命令行只作试探，spec 才是交付入口）。
+- Linux 包里没有 CUDA DLL（purge 是 Windows 专属，Linux 不用操心这一条）。
+
+### 7.2 体积：数字是量的，结论是全捆绑太重
+
+| 形态 | 解包后 | ZIP |
+| --- | --- | --- |
+| 应用本体（不含模型） | 444 MB | 未量（.so 几乎不压缩，见下） |
+| 含两个模型（whisper base 139 MB + opus CT2 82 MB） | 667–668 MB | **662 MB（压缩率约 1%）** |
+
+- 大头：av.libs 81 MB、ctranslate2.libs 80 MB（其中 libctranslate2.so 单个 78 MB）、onnxruntime 69 MB、ctranslate2 67 MB、av 35 MB、numpy.libs 23 MB、tokenizers 11 MB、hf_xet 11 MB。
+- **决策 D3 更新**：(a) 全捆绑 ZIP 662 MB，闲鱼附件 / 网盘分发都太重，**不再倾向**；(c) 分包（应用包 + 模型包分开发）成为首选，步骤 3 先做瘦身（onnxruntime 的 CUDA provider、hf_xet 这类用不上的能不能裁）再拍板最终形态；(b) 首次运行下载仍不倾向（M3 约定 + 国内 HF 直连不稳）。
+- 附带教训：`/tmp` 是 512 MB tmpfs，668 MB 的包打 ZIP 直接报“No space left on device”——打包产物体积测量不要放 `/tmp`。
+
+### 7.3 冻结版跑通了，但挖出三个坑
+
+- **跑通的部分**：冻结版双语管线端到端通过——jfk-10s 10 秒样本 2 条、复核 0 提示 1、用时 9.76 秒（含模型加载）；冻结版 GUI 双语轮 30 秒 JFK 样本 5 条中英成对，内容与 M1/M2 的记录一致；冻结版窗口在 xvfb 下能打开（15 秒超时仍在运行）。
+- **坑 1：glossary.json 必须进包。** 它是运行期数据文件（`bilingual_subtitles.py` 用 `Path(__file__).with_name("glossary.json")` 读它），PyInstaller 不收非 .py 文件。漏了它，翻译完成后在写双语字幕那步报“打不开术语表”，GUI 只显示一句“字幕生成中断”——报错把真因吞了。已补进 spec 的 datas。
+- **坑 2：`--add-data` 的目标别写 `_internal` 前缀。** onedir 模式下 PyInstaller 会在目标前再加一层 `_internal`，写了就落到 `_internal/_internal/` 里，程序找不到。正确写法是目标写 `models/...`，它自动落到 `_internal/models/...`。spec 已按正确写法写好并验证过落点。
+- **坑 3：自测的 CLI 对照在冻结版会挂起。** `gui.py` 自测最后一步用 `sys.executable + subtitle_tool.py` 跑 CLI 对照；冻结版里 `sys.executable` 是打包后的 exe，没有 CLI 入口，未知参数直接打开 GUI 窗口、永不退出，`subprocess.run(timeout=300)` 干等到超时。本轮自测跑满 280 秒外层超时被杀，GUI 双语轮本身其实已出货（5 条 .en-zh.srt/.txt 都已落盘）。**步骤 3 必须修**：二选一——(a) 自测在 `sys.frozen` 时跳过 CLI 对照；(b) 给冻结版加 `--cli` 入口，让对照能跑。倾向 (b)，因为冻结版有个 CLI 入口对排障也有用。
+- 路径解析本身没问题：冻结版里 `sys._MEIPASS` 就是 `_internal`，`DEFAULT_MODEL` 正确解析到 `_internal/models/...`，不需要改代码认路径。
+
+### 7.4 步骤 2 未完成的部分
+
+- GitHub Actions 跨平台验证（Windows + macOS runner 能否出包）本轮没做，留待下轮：要先有仓库与最小 workflow，不能凭印象写“用 Actions 就行”。
+- 瘦身（onnxruntime CUDA provider、hf_xet 等）与最终模型交付形态，步骤 3 定。
+- Mac 真机复核仍待任杰（原生拖放、冷启动等待、只读提示），步骤 4 再等他的结果。
+
+## 6. 本轮反思与下一轮提醒
+
+### 计划附记 · 2026-11-25 · M4 步骤 1（主代理；省额度模式，未派 Codex）
+- **判断**：ScribeDrop 的打包脚本与许可文件是 M4 最好的参照——不是因为它写得花哨，而是它把两个最容易翻车的地方都摊开讲了：CUDA DLL 要删、删不干净就让构建失败；x264/x265 删不掉、就写明为什么在包里。我们的包将来也要过这两关，照抄它的流程、按实测重填数字，是比自己摸索聪明得多的路。
+- **没核实的东西**：GitHub Actions 上跑 PyInstaller 出 Windows/macOS 包这条路，本轮只查了 ScribeDrop 的本地 bat，没验证 Actions workflow 能不能跑通——步骤 2 必须先验证再定跨平台方案，不能凭印象写“用 Actions 就行”。tqdm 的许可证也没重验，步骤 3 写许可包时逐项重验。ScribeDrop 解包 257.96 MB 这个数字是 M3 步骤 1 的 Codex 自述、我未独立复核，M4 的体积数字只认步骤 2 自己量的。
+- **下一轮开工先看**：Codex 七天窗口 90%，2026-11-27 11:58（北京时间）才重置，之前仍按省额度模式走（最多 1 个最小 Codex 小步，能自己做的自己做）；tkinterdnd2 未进依赖是本轮挖出的缺口，步骤 2 先补；models/ 未进 git（已 gitignore），模型交付方式步骤 2 量完体积再定；Mac 真机复核仍待任杰，步骤 4 再等他的结果；片段级回退与复核报告窗口内入口是步骤 2/3 顺带定的事，别扩成新功能。

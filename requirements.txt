@@ -2,3 +2,6 @@ faster-whisper==1.2.1
 # PyAV 19 rejects metadata_errors used by faster-whisper 1.2.1.
 av==16.0.1
 sentencepiece==0.2.3
+# GUI 拖放：tkinterdnd2（MIT；自带 tkdnd 原生库，BSD 风格许可）。
+# M3 在本机一直是降级模式跑的——.venv 里本来没有它，M4 试打包时才补上。
+tkinterdnd2==0.7.0
