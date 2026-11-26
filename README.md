@@ -18,6 +18,58 @@ video in, pick a model, press one button, and watch the stages go by in Chinese.
 No player, no subtitle editor, no queue management — one window, one job at a
 time, subtitles next to the video.
 
+## 买家安装说明（解压即用，不用命令行）
+
+> 写给从没用过命令行的人。买到的是两个压缩包，照下面三步走，
+> 不用装 Python、不用注册账号、视频不上传。
+
+**你会收到两个文件**
+
+| 文件 | 大约多大 | 里面是什么 |
+| --- | --- | --- |
+| 应用包 `subtitle-tool.zip` | 约 219 MB | 程序本身：窗口、转写和翻译引擎 |
+| 模型包 `subtitle-tool-models.zip` | 约 213 MB | 两个离线模型：语音识别 + 英译中 |
+
+分开装是因为合在一起 662 MB，单个文件太大不好下载。两个包都要下，
+缺一个都跑不全（缺模型时程序会先给你原文字幕，再中文告诉你缺模型）。
+
+**三步安装**
+
+1. 把应用包解压到一个你找得到的文件夹，比如桌面上的 `字幕工具`。
+   解压后里面应该能看到 `subtitle-tool`（Windows 上是 `subtitle-tool.exe`）
+   和 `LICENSE`、`THIRD-PARTY-NOTICES.md` 几个文件。
+2. 把模型包**解压到同一个文件夹里**，让 `models` 文件夹和 `.hf-cache`
+   文件夹出现在 `subtitle-tool` 程序旁边（不是里面）。解压完检查一下：
+   `models/opus-mt-en-zh-ct2-int8/model.bin` 这个文件在，就对了。
+3. 双击 `subtitle-tool` 打开窗口。第一次打开要等几秒（模型第一次加载
+   比较慢，窗口里会写“还在跑，请稍等”，不是卡死）。
+
+**第一次试手**
+
+窗口打开后，把包里自带的 `samples/jfk-10s.wav`（10 秒英文示例）拖进去，
+点“生成字幕”，几秒钟就能在示例音频旁边看到 `.en-zh.srt` 双语字幕文件。
+先跑通这个，再拖自己的网课视频。
+
+**怎么确认这不是病毒**
+
+- 程序没有安装器，不改系统、不索要管理员权限，解压就能删干净。
+- 没签名，所以 Windows 第一次打开可能会弹 SmartScreen（“Windows 已保护
+  你的电脑”）：点“更多信息”→“仍要运行”。macOS 上第一次打开如果被拦，
+  去“系统设置 → 隐私与安全性”里点“仍要打开”。
+- 不放心可以自己验：每个包都附 SHA-256 校验值，对得上就说明文件没被
+  动过；也可以把文件传到 VirusTotal 扫一遍。
+- 你的视频只在自己电脑上处理，不上传到任何服务器，也不需要登录。
+  断网也能用（第一次打开之后全程离线）。
+
+**出问题怎么办**
+
+- 提示“缺少翻译模型”：模型包没解压对位置。按上面第 2 步重解一遍，
+  确认 `models/opus-mt-en-zh-ct2-int8/model.bin` 在程序旁边。
+- 提示“找不到 ffmpeg”：装一个系统 ffmpeg 并加进 PATH（开发者安装
+  一节有各系统命令），或等 Windows/macOS 正式包（步骤 4）。
+- 窗口打不开、闪退：用命令行模式看报错：`subtitle-tool --cli 视频文件
+  --bilingual`，把报错原文发给卖家。
+
 ## Install
 
 Use Python 3.10+ (tested with 3.12) and install system ffmpeg, for example
@@ -108,6 +160,8 @@ This tool has no editor, diarization, or subtitle line-length formatting yet.
 
 ## Licenses and attribution
 
+- 本产品自己的代码是 MIT 许可（见 `LICENSE`）。第三方组件的完整清单、
+  版本与许可证见 `THIRD-PARTY-NOTICES.md`（随安装包一起分发）。
 - faster-whisper and CTranslate2 are MIT; OpenAI Whisper (the model family the
   recognizer is based on) is MIT.
 - The translation weights come from the OPUS-MT native Marian package
@@ -118,6 +172,9 @@ This tool has no editor, diarization, or subtitle line-length formatting yet.
 - The system ffmpeg on the build machine is a `--enable-gpl` build. Calling an
   installed ffmpeg is different from bundling one, but bundling it into a
   product for sale needs a separate license review before M4 packaging.
+  **M4 步骤 3 更新**：安装包不捆绑 ffmpeg；但 PyAV 自带的 FFmpeg 库里有
+  GPLv2+ 的 x264/x265，删不掉（见 `THIRD-PARTY-NOTICES.md` §3），已随包
+  附 `GPL-2.0.txt` 与源码地址披露。
 
 ## Sample and verification
 

@@ -13,7 +13,23 @@ import wave
 MEDIA_SUFFIXES = {'.mp4', '.mp3', '.wav', '.m4a', '.flac', '.mkv', '.mov'}
 MEDIA_FORMATS = 'MP4、MP3、WAV、M4A、FLAC、MKV 或 MOV'
 PROJECT_DIR = Path(__file__).resolve().parent
-CACHE_DIR = PROJECT_DIR / '.hf-cache'
+
+
+def _resolve_cache_dir():
+    """识别模型缓存目录：冻结版先看程序旁边的模型包（分包交付），再看包内自带。
+
+    分包交付（M4 步骤 3 定）：模型包解压到程序所在目录，形成
+    <程序目录>/.hf-cache/hub。外置缓存存在时用它，否则回落到包内
+    .hf-cache（源码运行与旧的全捆绑包仍走这一支）。"""
+    bundled = PROJECT_DIR / '.hf-cache'
+    if getattr(sys, 'frozen', False):
+        external = Path(sys.executable).resolve().parent / '.hf-cache'
+        if (external / 'hub').is_dir():
+            return external
+    return bundled
+
+
+CACHE_DIR = _resolve_cache_dir()
 os.environ['HF_HOME'] = str(CACHE_DIR)
 os.environ['HF_HUB_CACHE'] = str(CACHE_DIR / 'hub')
 

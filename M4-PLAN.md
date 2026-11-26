@@ -68,7 +68,7 @@ M4 只做交付：PyInstaller 打包、小白安装说明、模型交付方式�
 | --- | --- | --- |
 | 1：打包调研与计划 | 本计划 M4-PLAN.md | 读 ScribeDrop 打包脚本与许可文件原文；实测依赖许可与模型体积；定打包路线、跨平台方案、模型交付选项、许可包清单。本轮已完成。 |
 | 2：试打包（Linux）+ 跨平台验证 | `subtitle-tool.spec`、试打包记录 | 先把 tkinterdnd2 装进依赖并锁版本；PyInstaller `--onedir` 打出 Linux 包，xvfb 下跑 `--self-test` 与 JFK 10 秒双语轮，量 ZIP 体积与解包大小、冷启动耗时；再验证 GitHub Actions 最小 workflow（Windows + macOS runner 能否出包）。三方案模型交付在量完体积后拍板。判据：包能打开、能跑通、体积数字是量的不是估的。 |
-| 3：许可包 + 安装说明 | THIRD-PARTY-NOTICES.md、LICENSE、GPLv2 文本、README 安装章节 | 按 3.1/3.2 实测重填每一项（tqdm 等锁文件里有的要逐项重验）；安装说明写给从没用过命令行的人：解压、双击、SmartScreen/杀毒误报怎么办、SHA-256 自验、缺模型怎么办、视频不上传的说明。判据：一个没看过项目的人照着说明能装上、能出第一条字幕。 |
+| 3：许可包 + 安装说明 | THIRD-PARTY-NOTICES.md、LICENSE、GPLv2 文本、README 安装章节 | 按 3.1/3.2 实测重填每一项（tqdm 等锁文件里有的要逐项重验）；安装说明写给从没用过命令行的人：解压、双击、SmartScreen/杀毒误报怎么办、SHA-256 自验、缺模型怎么办、视频不上传的说明。判据：一个没看过项目的人照着说明能装上、能出第一条字幕。**✅ 2026-11-26 完成（见 §8）：许可包逐项实测落盘；瘦身只省 hf_xet 11 MB；模型交付拍板分包且已实现（外置模型回落）；冻结版自测第一次全程跑通。** |
 | 4：跨平台出包 | Windows / macOS 交付包 | 按步骤 2 的结论出包；macOS 版等任杰真机复核（原生拖放、冷启动等待、只读提示）后再定稿。判据：两平台包各跑通 JFK 10 秒双语轮；复核数与 CLI 一致。 |
 | 5：定价 + 上架文案 + 演示脚本 | 定价建议、上架文案、演示视频脚本 | 定价落在 9.9–29.9 区间并讲清理由；上架文案先讲“买到什么”再讲价，写清包含什么、不包含什么（不含源码买断、不含一对一无限答疑）；演示脚本 60–90 秒：拖视频 → 点生成 → 出双语字幕 → 打开复核报告。判据：文案读起来像真人卖家，不像说明书。 |
 | 6：验收 | `samples/M4-ACCEPTANCE.md` | 干净机（或干净目录）解压即用、断网跑通、中文/空格路径、缺模型中文提示、非英语说明、取消无残留；README 同步 M4；成品打包进 `files/` 给任杰验货。判据：全部验收项有实测记录，不只写“已完成”。 |
@@ -105,6 +105,91 @@ M4 只做交付：PyInstaller 打包、小白安装说明、模型交付方式�
 - GitHub Actions 跨平台验证（Windows + macOS runner 能否出包）本轮没做，留待下轮：要先有仓库与最小 workflow，不能凭印象写“用 Actions 就行”。
 - 瘦身（onnxruntime CUDA provider、hf_xet 等）与最终模型交付形态，步骤 3 定。
 - Mac 真机复核仍待任杰（原生拖放、冷启动等待、只读提示），步骤 4 再等他的结果。
+
+## 8. 步骤 3 记录（2026-11-26，本轮；省额度模式，未派 Codex）
+
+省额度模式：七天窗口仍 90%（2026-11-27 周五 11:58 北京时间重置），
+五小时窗口自 11-23 起未再用 Codex、早已重置；本轮**未派 Codex（0 token）**，
+全部工作由主代理亲手完成。开工前查过：git 干净、无在途 Codex 任务。
+
+### 8.1 许可包：逐项实测重填，不是抄的
+
+- `THIRD-PARTY-NOTICES.md` 落盘：§1 随包组件表按 `.venv` 里各
+  `.dist-info/METADATA` 原文重填 22 项（含 tqdm 4.70.1 MPL-2.0 AND MIT、
+  tokenizers 0.23.3 Apache-2.0、tkinterdnd2 0.7.0 MIT——后两者 METADATA
+  无 License 字段，是按 classifier 核实的）；§2 模型（Whisper base MIT、
+  opus-mt CC-BY-4.0 署名）；§3 FFmpeg 专节（x264 .so.165、x265 .so.215，
+  GPLv2+，删不掉的原因与源码地址）；§4 其他二进制（PyInstaller
+  bootloader GPLv2+ 含例外、onnxruntime 自带 ThirdPartyNotices.txt）；
+  §5 tkdnd；§6 源码索取说明。
+- `LICENSE`（MIT，版权人任杰）与 `GPL-2.0.txt`（系统 `/usr/share/
+  common-licenses/GPL-2` 原文复制）落盘。
+- 许可文件进包的坑：datas 目标写 `.` 只会落在 `_internal/` 里，包根目录
+  看不到；按 ScribeDrop 的做法，构建完手工复制一份到包根目录
+  （`cp LICENSE THIRD-PARTY-NOTICES.md GPL-2.0.txt dist/subtitle-tool/`），
+  已写进 spec 注释——步骤 4 出跨平台包时把这一步写进构建脚本。
+
+### 8.2 瘦身：只省下 11 MB，但量清了大头都在哪
+
+- `hf_xet` 排除：huggingface_hub 的可选依赖，本产品只读本地模型、从不
+  联网下载；spec 加 `excludes=['nvidia', 'hf_xet']`，重建后冻结版管线
+  照常跑（见 8.4），省约 11 MB。11 MB 不大，但证明了“排除前先实测跑通”
+  的做法是对的。
+- onnxruntime 没有 CUDA provider 可裁：Linux CPU wheel 里只有
+  `libonnxruntime.so`（34 MB）+ pybind（35 MB），没有 CUDA/TensorRT
+  的 .so；“裁 CUDA provider”是 Windows 构建才有的话题，Linux 不用操心。
+- 大头清单（冻结版应用本体 437 MB）：av.libs 81 MB、ctranslate2.libs
+  80 MB、onnxruntime 69 MB、ctranslate2 67 MB、av 35 MB、numpy.libs
+  23 MB——全是引擎本体，裁不掉。体积仍是本产品分发的最大短板，见反思。
+
+### 8.3 模型交付形态拍板：分包（c），且已实现，不只是写进计划
+
+- **决策 D3 最终定**：应用包 + 模型包分开发。实测体积：应用包 ZIP
+  218.5 MB（解包 437 MB，.so 压缩率约 50%，比 11-25 全捆绑 ZIP
+  662 MB 时估计的“几乎不压缩”要好——那次是模型 .bin 拉高了总量）；
+  模型包 ZIP 约 213 MB（唯一内容 221 MB：opus CT2 82 MB + whisper
+  base 139 MB + 少量元数据）。买家总下载约 432 MB，分两次下。
+- 实现：`translation.py` 的 `DEFAULT_MODEL` 与 `subtitle_tool.py` 的
+  `CACHE_DIR` 在冻结版先找程序旁边的 `models/` 与 `.hf-cache`，
+  找不到才回落包内路径；spec 删掉模型 datas。源码运行不受影响
+  （`sys.frozen` 不存在时走原路径，已实测）。
+- **模型包打包陷阱**：`.hf-cache/hub` 里同一份 139 MB 权重以符号链接
+  形式出现三次（`hub/blobs`、`models--…/blobs`、`models--…/snapshots`），
+  `cp -rL` 或普通 zip 会把它复制三份，实测误打成 473–526 MB。模型包
+  必须用保留符号链接的方式打包（`zip --symlinks` / tar），或只取唯一
+  文件。步骤 4 打模型包时按这条办。
+- 安装说明已按分包写法写好（README 新增“买家安装说明”一节）：两个包、
+  解压到同一文件夹、检查 `models/.../model.bin` 在程序旁边、首次试手
+  用包内 `samples/jfk-10s.wav`、SmartScreen/杀毒误报与 SHA-256 自验、
+  缺模型怎么办、视频不上传。
+
+### 8.4 自测冻结分支修好：冻结版自测第一次全程跑通
+
+- 修法按计划倾向的 (b)：`gui.py` 的 `main()` 加 `--cli` 入口
+  （`--cli` 后面的参数原样交给 `subtitle_tool.main()`，不打开窗口；
+  源码运行同样可用）；`compare_bilingual` 在冻结版用
+  `[sys.executable, "--cli", ...]` 做 CLI 对照，源码版走原命令。
+  spec 补进自测用的两个样本（`jfk-opening.wav` 0.96 MB、
+  `faraday-candle-lecture3.wav` 2.87 MB），否则冻结版自测在第一步
+  就找不到样本。
+- 实测（xvfb，冻结版，模型包在程序旁边）：**自测全过，约 71 秒，
+  exit 0**——JFK 与法拉第两轮 GUI/CLI 复核数一致（法拉第 GUI 13.47 秒
+  (18, 8)、CLI 16.73 秒 (18, 8)），取消、迟到取消、解码报错、单语重名、
+  任务中关窗全部通过。11-25 挂起 280 秒的坑已填上。
+- 另验两条：冻结版 `--cli` 外置模型双语轮（jfk-10s：2 条、复核 0
+  提示 1，与源码轮一致）；外置模型移走后缺模型分支——先交付原文
+  2 条、再中文报错、exit 1。源码版自测也重跑全过（约 77 秒），
+  `translation.py` 自测 20 句 1.07 秒、峰值 188 MiB。
+
+### 8.5 步骤 3 未完成 / 留待以后
+
+- GitHub Actions 跨平台验证仍待办（步骤 2 留下的问题，步骤 4 做）。
+- Mac 真机复核仍待任杰（原生拖放、冷启动等待、只读提示），步骤 4 再等。
+- M4 计划 §4.6 两件遗留定案：**片段级回退**（只把术语处留英文）是引擎
+  改动，推迟到 M4 之后的 v1.1，不进 M4；**“打开字幕文件”按钮**是小
+  的买家体验改进，放进步骤 5 的打磨清单，不在本轮扩功能。
+- 应用包 219 MB + 模型包 213 MB 仍重，网盘分发是唯一现实渠道；若以后
+  找到更小的解码路径再回头瘦身，步骤 4 不为此返工。
 
 ## 6. 本轮反思与下一轮提醒
 

@@ -289,8 +289,13 @@ def self_test(root):
         gui_counts = counts(message)
 
         # 同一路径直接交给 CLI，覆盖的只是此用例中已检查过的临时字幕。
+        # 冻结版没有 subtitle_tool.py 脚本入口：用 --cli 让打包后的程序自己跑
+        # 命令行模式（见 main），否则它会直接打开窗口、永不退出（M4 步骤 2 的坑 3）。
         started = time.monotonic()
-        cmd = [sys.executable, str(project / "subtitle_tool.py"), str(media), "--bilingual", "--force"]
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--cli", str(media), "--bilingual", "--force"]
+        else:
+            cmd = [sys.executable, str(project / "subtitle_tool.py"), str(media), "--bilingual", "--force"]
         try:
             cli = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         except subprocess.TimeoutExpired:
@@ -399,6 +404,13 @@ def self_test(root):
 
 
 def main():
+    # --cli：冻结版的命令行入口（排障与自测的 CLI 对照用）。冻结版没有
+    # subtitle_tool.py 脚本可跑，--cli 让打包后的程序直接走 CLI 逻辑，
+    # 不打开窗口。源码运行时同样可用。
+    if len(sys.argv) > 1 and sys.argv[1] == "--cli":
+        import subtitle_tool
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        return subtitle_tool.main()
     try:
         root = tk.Tk()
         if sys.argv[1:] == ["--self-test"]:

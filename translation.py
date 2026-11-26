@@ -51,10 +51,28 @@ and missing-model errors passed. pip check passed; existing dependency pins unch
 Next: evaluate a broader course corpus and terminology handling before CLI use.
 """
 from pathlib import Path
+import sys
+
 import ctranslate2
 import sentencepiece as spm
 
-DEFAULT_MODEL = Path(__file__).resolve().parent / "models/opus-mt-en-zh-ct2-int8"
+
+def _default_model_dir():
+    """翻译模型目录：冻结版先看程序旁边的模型包（分包交付），再看包内自带。
+
+    分包交付（M4 步骤 3 定）：应用包不含模型，模型包解压到程序所在目录，
+    形成 <程序目录>/models/opus-mt-en-zh-ct2-int8。找不到外置模型时回落到
+    包内路径（源码运行与旧的全捆绑包仍走这一支），缺失时由 LocalTranslator
+    报中文缺模型错误。"""
+    bundled = Path(__file__).resolve().parent / "models/opus-mt-en-zh-ct2-int8"
+    if getattr(sys, "frozen", False):
+        external = Path(sys.executable).resolve().parent / "models/opus-mt-en-zh-ct2-int8"
+        if (external / "model.bin").is_file():
+            return external
+    return bundled
+
+
+DEFAULT_MODEL = _default_model_dir()
 TARGET_TAG = ">>cmn_Hans<<"
 MAX_INPUT_TOKENS = 512
 MAX_OUTPUT_TOKENS = 512

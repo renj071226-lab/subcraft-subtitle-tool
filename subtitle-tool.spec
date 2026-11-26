@@ -11,15 +11,28 @@ hiddenimports = []
 # 2. glossary.json 是运行期数据文件（bilingual_subtitles.py 用
 #    Path(__file__).with_name("glossary.json") 读它），不进包就会在翻译后
 #    报“打不开术语表”，GUI 只显示一句“字幕生成中断”。
-# 3. 模型与缓存也要进包：翻译模型 models/opus-mt-en-zh-ct2-int8 与
-#    faster-whisper 的 .hf-cache/hub，否则缺模型分支只会先交付原文再报错。
+# 3. 模型不进应用包（M4 步骤 3 定，分包交付）：翻译模型与识别模型缓存由
+#    模型包提供，解压到程序所在目录；translation.py 与 subtitle_tool.py
+#    在冻结版先找程序旁边的 models/ 与 .hf-cache，找不到才回落包内。
+#    旧的全捆绑写法（datas 里写 models/ 与 .hf-cache/hub）已删。
 # 4. samples/jfk-10s.wav 是随包示例音频（10 秒），让买家双击就能试，不用
-#    自己找视频；不是测试残留。
+#    自己找视频；jfk-opening.wav 与 faraday-candle-lecture3.wav 是冻结版
+#    --self-test 的对照样本（gui.py 自测用），不是测试残留。
+# 5. hf_xet 已排除（M4 步骤 3 瘦身实测）：huggingface_hub 的可选依赖，
+#    本产品只读本地模型、从不联网下载，冻结版实测去掉后管线照常跑，省约 11 MB。
+# 6. 许可合规包随包走：LICENSE + THIRD-PARTY-NOTICES.md + GPL-2.0.txt
+#    进 datas 后只会落在 _internal/ 里（见第 1 条），买家在包根目录看不到；
+#    按 ScribeDrop 的做法，构建完再手工复制一份到包根目录
+#    （cp LICENSE THIRD-PARTY-NOTICES.md GPL-2.0.txt dist/subtitle-tool/）。
+#    步骤 4 出跨平台包时把这一步写进构建脚本，别只靠 datas。
 datas += [
     ('glossary.json', '.'),
-    ('models/opus-mt-en-zh-ct2-int8', 'models/opus-mt-en-zh-ct2-int8'),
-    ('.hf-cache/hub', '.hf-cache/hub'),
+    ('LICENSE', '.'),
+    ('THIRD-PARTY-NOTICES.md', '.'),
+    ('GPL-2.0.txt', '.'),
     ('samples/jfk-10s.wav', 'samples'),
+    ('samples/jfk-opening.wav', 'samples'),
+    ('samples/long-sample/faraday-candle-lecture3.wav', 'samples/long-sample'),
 ]
 datas += collect_data_files('onnxruntime')
 tmp_ret = collect_all('tkinterdnd2')
@@ -41,7 +54,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['nvidia'],
+    excludes=['nvidia', 'hf_xet'],
     noarchive=False,
     optimize=0,
 )
