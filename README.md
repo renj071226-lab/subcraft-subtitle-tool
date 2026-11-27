@@ -28,7 +28,7 @@ time, subtitles next to the video.
 | 文件 | 大约多大 | 里面是什么 |
 | --- | --- | --- |
 | 应用包 `subtitle-tool.zip` | 约 219 MB | 程序本身：窗口、转写和翻译引擎 |
-| 模型包 `subtitle-tool-models.zip` | 约 213 MB | 两个离线模型：语音识别 + 英译中 |
+| 模型包 `subtitle-tool-models.zip` | 约 207 MB | 两个离线模型：语音识别 + 英译中 |
 
 分开装是因为合在一起 662 MB，单个文件太大不好下载。两个包都要下，
 缺一个都跑不全（缺模型时程序会先给你原文字幕，再中文告诉你缺模型）。
@@ -38,9 +38,11 @@ time, subtitles next to the video.
 1. 把应用包解压到一个你找得到的文件夹，比如桌面上的 `字幕工具`。
    解压后里面应该能看到 `subtitle-tool`（Windows 上是 `subtitle-tool.exe`）
    和 `LICENSE`、`THIRD-PARTY-NOTICES.md` 几个文件。
-2. 把模型包**解压到同一个文件夹里**，让 `models` 文件夹和 `.hf-cache`
-   文件夹出现在 `subtitle-tool` 程序旁边（不是里面）。解压完检查一下：
-   `models/opus-mt-en-zh-ct2-int8/model.bin` 这个文件在，就对了。
+2. 把模型包**解压到同一个文件夹里**，让 `models` 文件夹出现在
+   `subtitle-tool` 程序旁边（不是里面）。解压完检查一下：
+   `models/whisper-base/model.bin` 和
+   `models/opus-mt-en-zh-ct2-int8/model.bin` 这两个文件都在，就对了。
+   模型包里只有实文件，Windows 自带解压、macOS 双击解压都能直接用。
 3. 双击 `subtitle-tool` 打开窗口。第一次打开要等几秒（模型第一次加载
    比较慢，窗口里会写“还在跑，请稍等”，不是卡死）。
 

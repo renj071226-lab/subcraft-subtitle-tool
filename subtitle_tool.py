@@ -54,13 +54,33 @@ def timestamp(seconds: float) -> str:
     return f'{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}'
 
 
+def _asr_model_dir():
+    """模型包里的识别模型是普通目录（models/whisper-base），优先用它。
+
+    模型包不能沿用 .hf-cache 的符号链接布局：那套布局靠 snapshots/ 里的
+    符号链接指回 blobs/ 下的权重，Windows 自带解压会把符号链接解成装着
+    路径文字的小文件，模型就加载不了（2026-11-27 冻结版验证时实测复现）。
+    所以模型包只放实文件，程序先找这个普通目录，找不到再走 M1 的做法。
+    """
+    if getattr(sys, 'frozen', False):
+        external = Path(sys.executable).resolve().parent / 'models' / 'whisper-base'
+        if (external / 'model.bin').is_file():
+            return str(external)
+    bundled = PROJECT_DIR / 'models' / 'whisper-base'
+    if (bundled / 'model.bin').is_file():
+        return str(bundled)
+    return None
+
+
 def load_asr(model_name):
     from faster_whisper import WhisperModel
 
     # 保持 M1 的做法：首次使用可联网下载权重，之后用本地缓存离线跑。
     # 翻译模型才禁止隐式下载（见 write_bilingual），识别模型不在此列。
+    # 模型包在旁边时直接用里面的普通目录，不走 HF 缓存、不下载。
+    model_path = _asr_model_dir() if model_name == 'base' else None
     try:
-        return WhisperModel(model_name, device='cpu', compute_type='int8',
+        return WhisperModel(model_path or model_name, device='cpu', compute_type='int8',
                             download_root=str(CACHE_DIR / 'hub'))
     except (ValueError, RuntimeError, OSError):
         raise AsrModelError(

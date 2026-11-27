@@ -1,6 +1,8 @@
 """本地字幕工具的 Tk 窗口。线程与拖放处理参考 ScribeDrop v0.1.0 的 app.py。"""
 
+import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -18,6 +20,16 @@ DROP_FALLBACK = "拖放不可用，请点“选择文件”"
 SLOW_STAGE_SECONDS = 5
 
 
+def _open_with_default_app(path):
+    """用系统默认程序打开字幕文件（Windows/macOS/Linux 各走各的命令）。"""
+    if sys.platform.startswith("win"):
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
 class SubtitleWindow:
     def __init__(self, root):
         self.root = root
@@ -26,6 +38,8 @@ class SubtitleWindow:
         self.events = queue.Queue()
         self.received_result = False
         self.closing = False
+        self.output_files = []
+        self._job_started = 0.0
         self._last_progress = (time.monotonic(), "")
         root.title("字幕工具")
         root.tk.call("::msgcat::mclocale", "zh_cn")
@@ -82,6 +96,8 @@ class SubtitleWindow:
         self.progress.grid(row=6, column=0, sticky="ew")
         actions = ttk.Frame(body)
         actions.grid(row=7, column=0, sticky="e", pady=(12, 0))
+        self.open_subtitle = ttk.Button(actions, text="打开字幕文件", command=self.open_subtitle_file)
+        self.open_subtitle.pack(side="left", padx=(0, 8))
         self.cancel = ttk.Button(actions, text="取消", command=self.cancel_run)
         self.cancel.pack(side="left", padx=(0, 8))
         self.generate = ttk.Button(actions, text="生成字幕", command=self.start)
@@ -145,6 +161,7 @@ class SubtitleWindow:
     def list_changed(self):
         count = len(self.files.get_children())
         self.progress["value"] = 0
+        self.output_files = []
         self.status.set(f"已添加 {count} 个文件，可以生成字幕。" if count else READY)
         self.refresh_controls()
 
@@ -155,9 +172,33 @@ class SubtitleWindow:
         for button, enabled in ((self.choose, idle), (self.toggle, idle),
                                 (self.clear, idle and has_files), (self.generate, idle and has_files),
                                 (self.remove, idle and bool(self.files.selection())),
+                                (self.open_subtitle, idle and bool(self.output_files)),
                                 (self.cancel, can_cancel)):
             button.state(["!disabled"] if enabled else ["disabled"])
         self.model.configure(state="readonly" if idle else "disabled")
+
+    def _collect_outputs(self):
+        """本轮刚写出的字幕文件：按输入文件逐个找，双语优先；只认本轮开始后
+        写出的文件，免得把以前跑出来的旧字幕也算进来。"""
+        outputs = []
+        for row in self.files.get_children():
+            media = Path(row)
+            for pattern in (f"{media.stem}.en-zh.srt", f"{media.stem}.srt",
+                            f"{media.stem} (*).en-zh.srt", f"{media.stem} (*).srt"):
+                for path in sorted(media.parent.glob(pattern)):
+                    if (path.is_file() and path.stat().st_mtime >= self._job_started - 1
+                            and path not in outputs):
+                        outputs.append(path)
+        self.output_files = outputs
+
+    def open_subtitle_file(self):
+        if not self.output_files:
+            return
+        path = self.output_files[0]
+        try:
+            _open_with_default_app(path)
+        except (OSError, subprocess.SubprocessError):
+            self.status.set(f"打不开字幕文件，请到「{path.parent}」里手动打开 {path.name}。")
 
     def start(self):
         files = tuple(Path(row) for row in self.files.get_children())
@@ -165,6 +206,8 @@ class SubtitleWindow:
             return
         self.received_result = False
         self.cancelled.clear()
+        self.output_files = []
+        self._job_started = time.time()
         self.progress["value"] = 0
         self.status.set("正在准备字幕…")
         self.worker = threading.Thread(
@@ -208,6 +251,7 @@ class SubtitleWindow:
                 return
             if kind in ("done", "error"):
                 self.received_result = True
+                self._collect_outputs()
                 self.cancel.state(["disabled"])
             elif kind != "progress" or self.cancelled.is_set() or self.received_result:
                 continue
@@ -359,8 +403,13 @@ def self_test(root):
             with patch.object(sys.modules[__name__], "SLOW_STAGE_SECONDS", 0.5):
                 compare_bilingual(first)
             assert any("还在跑" in line for line in history), "模型加载久候提示未出现"
+            assert app.open_subtitle.instate(["!disabled"]), "完成后应能打开字幕文件"
+            with patch.object(sys.modules[__name__], "_open_with_default_app") as opener:
+                app.open_subtitle.invoke()
+            opener.assert_called_once_with(first.with_suffix(".en-zh.srt"))
 
             app.clear.invoke()
+            assert app.open_subtitle.instate(["disabled"]), "清空列表后仍能打开旧字幕"
             faraday = folder / "faraday-candle-lecture3.wav"
             shutil.copyfile(project / "samples/long-sample" / faraday.name, faraday)
             app.add_files([faraday])
@@ -375,6 +424,7 @@ def self_test(root):
                 app.generate.invoke()
                 wait_until(lambda: app.worker is None, "解码报错")
             assert "请确认文件能正常播放" in app.status.get(), f"解码报错缺少下一步：{app.status.get()}"
+            assert app.open_subtitle.instate(["disabled"]), "报错未出字幕时仍能打开"
             print(f"迟到取消保留报错通过，{time.monotonic() - started:.2f} 秒。", flush=True)
 
             started = time.monotonic()
