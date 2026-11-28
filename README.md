@@ -36,8 +36,9 @@ time, subtitles next to the video.
 **三步安装**
 
 1. 把应用包解压到一个你找得到的文件夹，比如桌面上的 `字幕工具`。
-   解压后里面应该能看到 `subtitle-tool`（Windows 上是 `subtitle-tool.exe`）
-   和 `LICENSE`、`THIRD-PARTY-NOTICES.md` 几个文件。
+   解压后会多一个 `subtitle-tool` 文件夹，打开它，里面有程序
+   `subtitle-tool`（Windows 上是 `subtitle-tool.exe`）、试手用的示例音频
+   `jfk-10s.wav`，以及 `LICENSE`、`THIRD-PARTY-NOTICES.md` 几个文件。
 2. 把模型包**解压到同一个文件夹里**，让 `models` 文件夹出现在
    `subtitle-tool` 程序旁边（不是里面）。解压完检查一下：
    `models/whisper-base/model.bin` 和
@@ -48,7 +49,7 @@ time, subtitles next to the video.
 
 **第一次试手**
 
-窗口打开后，把包里自带的 `samples/jfk-10s.wav`（10 秒英文示例）拖进去，
+窗口打开后，把程序旁边自带的 `jfk-10s.wav`（10 秒英文示例）拖进去，
 点“生成字幕”，几秒钟就能在示例音频旁边看到 `.en-zh.srt` 双语字幕文件。
 先跑通这个，再拖自己的网课视频。
 

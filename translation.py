@@ -63,12 +63,18 @@ def _default_model_dir():
     分包交付（M4 步骤 3 定）：应用包不含模型，模型包解压到程序所在目录，
     形成 <程序目录>/models/opus-mt-en-zh-ct2-int8。找不到外置模型时回落到
     包内路径（源码运行与旧的全捆绑包仍走这一支），缺失时由 LocalTranslator
-    报中文缺模型错误。"""
+    报中文缺模型错误。
+
+    找两处（2026-11-28 步骤 6 干净目录验收挖出）：买家按 README 解压时
+    models/ 落在程序文件夹旁边，构建脚本搭台验证时是解压到程序文件夹
+    里面；两处都要认，否则按 README 装的人会报“缺少翻译模型”。"""
     bundled = Path(__file__).resolve().parent / "models/opus-mt-en-zh-ct2-int8"
     if getattr(sys, "frozen", False):
-        external = Path(sys.executable).resolve().parent / "models/opus-mt-en-zh-ct2-int8"
-        if (external / "model.bin").is_file():
-            return external
+        exe_dir = Path(sys.executable).resolve().parent
+        for base in (exe_dir, exe_dir.parent):
+            external = base / "models/opus-mt-en-zh-ct2-int8"
+            if (external / "model.bin").is_file():
+                return external
     return bundled
 
 

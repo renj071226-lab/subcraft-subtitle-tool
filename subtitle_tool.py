@@ -61,11 +61,18 @@ def _asr_model_dir():
     符号链接指回 blobs/ 下的权重，Windows 自带解压会把符号链接解成装着
     路径文字的小文件，模型就加载不了（2026-11-27 冻结版验证时实测复现）。
     所以模型包只放实文件，程序先找这个普通目录，找不到再走 M1 的做法。
+
+    找两处（2026-11-28 步骤 6 干净目录验收挖出）：买家按 README 解压时，
+    models/ 落在程序文件夹旁边（<安装目录>/models/whisper-base）；而
+    构建脚本搭台验证时是解压到程序文件夹里面（<程序目录>/models/）。
+    两处都要认，否则按 README 装的人断网会直接报“无法加载识别模型”。
     """
     if getattr(sys, 'frozen', False):
-        external = Path(sys.executable).resolve().parent / 'models' / 'whisper-base'
-        if (external / 'model.bin').is_file():
-            return str(external)
+        exe_dir = Path(sys.executable).resolve().parent
+        for base in (exe_dir, exe_dir.parent):
+            external = base / 'models' / 'whisper-base'
+            if (external / 'model.bin').is_file():
+                return str(external)
     bundled = PROJECT_DIR / 'models' / 'whisper-base'
     if (bundled / 'model.bin').is_file():
         return str(bundled)

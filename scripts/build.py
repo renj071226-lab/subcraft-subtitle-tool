@@ -78,6 +78,11 @@ def build_app():
         shutil.copyfile(PROJECT_DIR / name, APP_DIR / name)
         assert (APP_DIR / name).is_file(), f"许可文件没落到包根：{name}"
     # _internal 里也有一份（datas 进来的），包根这一份才是买家看得见的。
+    # 示例音频也放一份到包根：README 让买家“把包里自带的 jfk-10s.wav 拖进去
+    # 试手”，它若只在 _internal/samples/ 里，买家根本找不到（2026-11-28
+    # 步骤 6 验收挖出）；datas 那份留着，冻结版 --self-test 用它。
+    shutil.copyfile(PROJECT_DIR / "samples" / "jfk-10s.wav", APP_DIR / "jfk-10s.wav")
+    assert (APP_DIR / "jfk-10s.wav").is_file(), "示例音频没落到包根"
     assert (APP_DIR / "_internal" / "glossary.json").is_file(), "术语表没进包"
     assert not (APP_DIR / "models").exists(), (
         "应用包里混进了 models/：要么是旧的全捆绑残留，要么是 spec 回退了")
@@ -157,17 +162,24 @@ def build_model_pack():
     return MODEL_ZIP
 
 
-def stage_app_with_models(stage):
-    """把应用包复制到台子、把模型包解压到程序旁边，供 --smoke / --verify 用。"""
+def stage_app_with_models(stage, inside=True):
+    """把应用包复制到台子、把模型包解压到程序旁边，供 --smoke / --verify 用。
+
+    inside=True（默认）：模型包解压到程序文件夹里面（<台子>/subtitle-tool/models/），
+    即构建脚本一直用的搭台布局；inside=False：解压到台子根目录，models/ 落在
+    程序文件夹旁边（<台子>/models/），即 README 教买家的布局。两种布局程序都
+    要认（2026-11-28 步骤 6 验收：只认里面那一种时，按 README 装的人断网会
+    直接报“无法加载识别模型”），verify() 里两种都跑一遍冻结版自测。"""
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
     staged_app = stage / "subtitle-tool"
     shutil.copytree(APP_DIR, staged_app, symlinks=True)
     with zipfile.ZipFile(MODEL_ZIP) as zf:
-        zf.extractall(staged_app)
-    assert (staged_app / "models" / "whisper-base" / "model.bin").is_file()
-    assert (staged_app / "models" / "opus-mt-en-zh-ct2-int8" / "model.bin").is_file()
+        zf.extractall(staged_app if inside else stage)
+    models_root = staged_app if inside else stage
+    assert (models_root / "models" / "whisper-base" / "model.bin").is_file()
+    assert (models_root / "models" / "opus-mt-en-zh-ct2-int8" / "model.bin").is_file()
     return staged_app
 
 
@@ -202,19 +214,24 @@ def smoke():
 
 
 def verify():
-    """重验证：应用包 + 解压模型包，跑冻结版 --self-test（xvfb 下开窗口）。"""
+    """重验证：应用包 + 解压模型包，跑冻结版 --self-test（xvfb 下开窗口）。
+
+    两种模型布局都跑一遍：程序文件夹里面（构建脚本一直用的搭台布局）与
+    程序文件夹旁边（README 教买家的布局），免得只验一种、另一种在买家
+    手里坏掉（2026-11-28 步骤 6 的教训）。"""
     assert MODEL_ZIP.is_file(), "先打模型包（--model-pack），再验证"
-    stage = BUILD_DIR / "verify-stage"
-    staged_app = stage_app_with_models(stage)
-    exe = staged_app / exe_name()
-    try:
-        if sys.platform.startswith("linux"):
-            run(["xvfb-run", "-a", str(exe), "--self-test"], timeout=600)
-        else:
-            run([str(exe), "--self-test"], timeout=600)
-        print("冻结版自测通过", flush=True)
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
+    for inside, label in ((True, "模型在程序文件夹里面"), (False, "模型在程序文件夹旁边")):
+        stage = BUILD_DIR / ("verify-stage" if inside else "verify-stage-beside")
+        staged_app = stage_app_with_models(stage, inside=inside)
+        exe = staged_app / exe_name()
+        try:
+            if sys.platform.startswith("linux"):
+                run(["xvfb-run", "-a", str(exe), "--self-test"], timeout=600)
+            else:
+                run([str(exe), "--self-test"], timeout=600)
+            print(f"冻结版自测通过（{label}）", flush=True)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def main():
