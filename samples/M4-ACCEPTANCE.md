@@ -70,4 +70,4 @@ unshare -n ./subtitle-tool/subtitle-tool --cli subtitle-tool/jfk-10s.wav --bilin
 
 ## 对应提交
 
-- 待补（收工提交后填）。
+- e75006a（6 个文件：subtitle_tool.py、translation.py、scripts/build.py、README.md、M4-PLAN.md、samples/M4-ACCEPTANCE.md）。
