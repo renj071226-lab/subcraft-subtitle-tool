@@ -378,6 +378,30 @@ def _restriction_matches(english, chinese, hit):
     return matches, bad
 
 
+# 已知误译嵌在这些复合词里时，是另一个词的正确词素，不能只换其中一段
+# （例如“副产品”是 byproduct，不是 products）。只收真实语料里出现过的词；
+# “损失功能表”这类临时拼法不算——宁可替换后留一个看得见的尾字、由复核项
+# 标出，也不要把整句中文都丢掉。
+KNOWN_EMBEDDINGS = frozenset({"副产品"})
+
+
+def _isolated_bad_span(chinese, bad):
+    """先在整条译文中确认唯一，再排除已知的复合词嵌套。
+
+    中文没有词间空格，“前后不是中文字符”在真实译文里几乎永不成立（“的产品”
+    “各种产品”全是正常写法），所以不用字符类别判词界，只挡已知的复合词。
+    """
+    start = chinese.index(bad)
+    end = start + len(bad)
+    if chinese.find(bad, start + 1) != -1:
+        return None
+    if start > 0 and chinese[start - 1:end] in KNOWN_EMBEDDINGS:
+        return None
+    if end < len(chinese) and chinese[start:end + 1] in KNOWN_EMBEDDINGS:
+        return None
+    return start, end
+
+
 def _check_terms(english, chinese, hits):
     corrected = OVERRIDES.get((english, chinese))
     if corrected is not None:
@@ -386,7 +410,9 @@ def _check_terms(english, chinese, hits):
     counts = Counter(hit.term.en for hit in hits)
     numbers = NUMBERS.findall(english)
     previous_end = 0
-    lexical_negations = []
+    lexical_negations = set()
+    # 按英文顺序记录能配对的中文位置。第三项只在需要换回原词时有值。
+    locations = []
     for hit in hits:
         term = hit.term
         measured = bool(numbers) and term.en in {"volt", "kilogram", "kilometer", "degree Celsius"}
@@ -395,7 +421,8 @@ def _check_terms(english, chinese, hits):
         else:
             matches = {span for target in term.targets
                        for span in _target_matches(chinese, target, measured)}
-            has_bad = any(bad in chinese for bad in term.bad)
+            bad_words = [bad for bad in term.bad if bad in chinese]
+            has_bad = bool(bad_words)
         # 同一译名的长短变体可能重叠，例如 伏 和 伏特。
         occurrences = sorted(span for span in matches if not any(
             other != span and other[0] <= span[0] and span[1] <= other[1] for other in matches
@@ -406,6 +433,11 @@ def _check_terms(english, chinese, hits):
             reason = "词义需要结合课件或上下文确认。"
         elif has_bad:
             reason = f"{hit.original} 的译文出现已知误译，请对照“{term.targets[0]}”核对。"
+            if (term.en != "nothing but" and counts[term.en] == 1 and not occurrences
+                    and len(bad_words) == 1):
+                span = _isolated_bad_span(chinese, bad_words[0])
+                if span:
+                    locations.append((*span, hit.original))
         elif counts[term.en] != 1 or len(occurrences) > 1:
             reason = "术语或译名出现多次，无法确认逐处对应。"
         elif not occurrences:
@@ -414,30 +446,44 @@ def _check_terms(english, chinese, hits):
             reason = "译名位置或顺序无法与原文确认。"
         else:
             previous_end = occurrences[0][1]
+            locations.append((*occurrences[0], None))
             if term.en in NEGATIVE_TERMS:
-                lexical_negations.append(occurrences[0])
+                lexical_negations.add(occurrences[0])
             continue
         problems.append((hit.original, reason))
 
-    if hits and not problems and corrected is None:
+    can_inline = (bool(problems) and len(locations) == len(hits)
+                  and all(first[1] <= second[0] for first, second in zip(locations, locations[1:])))
+    if hits and (can_inline or (not problems and corrected is None)):
         outside_terms = chinese
-        for left, right in reversed(lexical_negations):
-            outside_terms = outside_terms[:left] + " " + outside_terms[right:]
+        # 两份文字都从右往左改，已核对译名里的否定始终按原译文的位置屏蔽。
+        for left, right, original in reversed(locations):
+            if original is not None:
+                replacement = original + "（术语待核对）"
+                chinese = chinese[:left] + replacement + chinese[right:]
+                outside_terms = outside_terms[:left] + replacement + outside_terms[right:]
+            elif (left, right) in lexical_negations:
+                outside_terms = outside_terms[:left] + " " + outside_terms[right:]
         normalized = english.lower().replace("’", "'")
         checked = CHECKED_PREDICATES.get(normalized)
+        scope_reason = None
         if checked:
-            if not re.fullmatch(checked + r"[。.!！ ]*", chinese):
-                problems = [(hit.original, "无法确认原句的主语、否定范围或比较方向。") for hit in hits]
+            if can_inline or not re.fullmatch(checked + r"[。.!！ ]*", chinese):
+                scope_reason = "无法确认原句的主语、否定范围或比较方向。"
         elif (NEGATION.search(english) or COMPARISON.search(english)
               or CHINESE_NEGATION.search(outside_terms)
               or (lexical_negations and "并非" in outside_terms)):
-            problems = [(hit.original, "无法确认否定范围或比较方向。") for hit in hits]
+            scope_reason = "无法确认否定范围或比较方向。"
         elif _numbers_disagree(numbers, chinese):
-            problems = [(hit.original, "无法确认数字或单位与英文一致。") for hit in hits]
+            scope_reason = "无法确认数字或单位与英文一致。"
         elif len(hits) > 1 and (len(numbers) > 1 or re.search(
             r"[,;:]|\b(?:but|whereas|while|respectively)\b", english, re.I
         )):
-            problems = [(hit.original, "复句中的术语无法可靠对应。") for hit in hits]
+            scope_reason = "复句中的术语无法可靠对应。"
+        if scope_reason is None:
+            return chinese, problems
+        if not problems:
+            problems = [(hit.original, scope_reason) for hit in hits]
     if problems:
         for original, _ in problems:
             if original.lower().split() == ["nothing", "but"]:
@@ -925,8 +971,11 @@ def self_test():
          and "什么都没有" not in r.cues[0].chinese),
         ("冷勺实验的 incondensable", [cue("or any other cold thing, and another part was incondensable.")],
          2700, lambda r: "不可调和" not in r.cues[0].chinese and (
-             contains(r, "冷凝") or contains(r, NOTE_TERM)
-             and report_has(r, "术语待核对", "incondensable", level="复核"))),
+             contains(r, "冷凝")
+             or (contains(r, "incondensable（术语待核对）")
+                 and report_has(r, "术语待核对", "incondensable", level="复核"))
+             or (contains(r, NOTE_TERM)
+                 and report_has(r, "术语待核对", "incondensable", level="复核")))),
     ]
     course_checks = {
         "course-01": lambda r: contains(r, "截止", "星期五", "下午5"),
@@ -1024,9 +1073,11 @@ def self_test():
     # 固定模型候选，既验证错义确实被拦下，也验证相同原文的正确译法能放行。
     restriction = "It is nothing but water."
     quality_cases = [
-        ("化学语境的产品", "The reaction gives two products.", "反应产生两种产品。", "products", False),
+        ("化学语境的产品", "The reaction gives two products.", "反应产生两种产品。", "products", False,
+         "反应产生两种products（术语待核对）。"),
         ("长样本中的物质线索", "nice adjustment, to get various products from it. "
-         "There was one substance which was", "从中获取各种产品。有一个物质是", "products", False),
+         "There was one substance which was", "从中获取各种产品。有一个物质是", "products", False,
+         "从中获取各种products（术语待核对）。有一个物质是"),
         ("生成物别名", "The reaction gives two products.", "反应产生两种生成物。", "products", True),
         ("电线错配气流", "Measure the current in the wire.", "测量导线中的气流。", "current", False),
         ("风中错配水流", "Feel the current of air.", "感受水流。", "current", False),
@@ -1044,23 +1095,76 @@ def self_test():
         ("其他宾语的限定", "The jar contains nothing but salt.", "罐里只有盐。", "nothing but", True),
         ("其他分句的限定", "The jar contains nothing but salt.", "只有一个罐子，里面有盐。",
          "nothing but", False),
-        ("转写拼写变体", "The gas is incondensible.", "这种气体不可调和。", "incondensible", False),
+        ("转写拼写变体", "The gas is incondensible.", "这种气体不可调和。", "incondensible", False,
+         "这种气体incondensible（术语待核对）。"),
         ("冷凝词义正确", "The gas is incondensable.", "这种气体不能冷凝。", "incondensable", True),
         ("冷凝词义颠倒", "The gas is incondensable.", "这种气体能冷凝。", "incondensable", False),
         ("物质不溶", "The salt is insoluble in water.", "这种盐不溶于水。", "insoluble", True),
         ("看不见", "The gas is invisible.", "这种气体看不见。", "invisible", True),
         ("词义外还有否定", "The gas is invisible.", "这种气体并非看不见。", "invisible", False),
     ]
-    for name, english, chinese, original, keep in quality_cases:
+    for name, english, chinese, original, keep, *rest in quality_cases:
         hits = _find_hits(english, terms)
         result, problems = _check_terms(english, chinese, hits)
         held = original + NOTE_TERM if original == "nothing but" else NOTE_TERM
+        # 第 6 项是片段回退的期望中文；不填时沿用旧规则（保留译文或整句回退）。
+        expected = rest[0] if rest else (chinese if keep else held)
         ok = ([hit.original for hit in hits] == [original]
-              and result == (chinese if keep else held)
+              and result == expected
               and [word for word, _ in problems] == ([] if keep else [original]))
         passed += ok
         print(f"[{'通过' if ok else '失败'}] {name} · {english} / {chinese} → {result}")
-    total = len(cases) + len(failures) + len(number_cases) + len(quality_cases)
+    products = "Label the reaction products."
+    label = "请标出“产品”。"
+    marked_label = "请标出“products（术语待核对）”。"
+    two_terms = "Review gradient descent and loss functions."
+    fragment_cases = [
+        ("单处误译", products, label, marked_label, ["products"]),
+        ("两处误译保留原词形式", two_terms, "复习：渐渐下降、损失功能。",
+         "复习：gradient descent（术语待核对）、loss functions（术语待核对）。",
+         ["gradient descent", "loss functions"]),
+        ("副产品保持完整", products, "标出“副产品”。", NOTE_TERM, ["products"]),
+        ("一处嵌在已知复合词则全部回退",
+         "Review gradient descent and the reaction products in this function.",
+         "复习函数里的渐渐下降、副产品。", NOTE_TERM, ["gradient descent", "products"]),
+        ("尾字不属已知复合词则照常替换", two_terms, "复习：渐渐下降、损失功能表。",
+         "复习：gradient descent（术语待核对）、loss functions（术语待核对）表。",
+         ["gradient descent", "loss functions"]),
+        ("否定范围不明", "Do not label the reaction products.", label, NOTE_TERM, ["products"]),
+        ("只有漏译", products, "给它贴标签。", NOTE_TERM, ["products"]),
+        ("中文误译重复", products, "产品（产品）。", NOTE_TERM, ["products"]),
+        ("英文原词重复", "Label the reaction products and gas products.", label,
+         NOTE_TERM, ["products", "products"]),
+        ("推荐词与误译同现", products, "产物（产品）。", NOTE_TERM, ["products"]),
+        ("误译与其他术语漏译同现", two_terms, "复习：渐渐下降。",
+         NOTE_TERM, ["gradient descent", "loss functions"]),
+        ("误译与数字不符", "Label 3 reaction products.", "标出2项：产品。",
+         NOTE_TERM, ["products"]),
+        ("已核验谓语不能局部放行", "A larger batch size does not always improve accuracy.",
+         "较大（批量量）并不总能提高准确率。", NOTE_TERM, ["batch size"]),
+        ("替换后仍识别术语自带否定", "The reaction products are invisible.",
+         "产品，看不见。", "products（术语待核对），看不见。", ["products"]),
+        ("替换后仍检查术语外的否定", "The reaction products are invisible.",
+         "产品，并非看不见。", NOTE_TERM, ["products"]),
+    ]
+    for name, english, chinese, expected, originals in fragment_cases:
+        result, problems = _check_terms(english, chinese, _find_hits(english, terms))
+        ok = result == expected and [word for word, _ in problems] == originals
+        passed += ok
+        print(f"[{'通过' if ok else '失败'}] {name} · {chinese} → {result}")
+
+    class FixedTranslator:
+        def translate(self, request):
+            return [(key, label) for key, _ in request]
+
+    result = build_bilingual_subtitles([cue(products, 500, 2500, id="lab")], 3000, FixedTranslator())
+    pair = f"{products}\n{marked_label}\n\n"
+    ok = (result.txt == pair and result.srt == f"1\n00:00:00,500 --> 00:00:02,500\n{pair}"
+          and result.review_items == [ReviewItem("lab", 500, 2500, "products", "术语待核对",
+                                                 "products 的译文出现已知误译，请对照“产物”核对。", "复核")])
+    passed += ok
+    print(f"[{'通过' if ok else '失败'}] 片段回退的双语字幕与回听时间 · {result.txt.strip()}")
+    total = len(cases) + len(failures) + len(number_cases) + len(quality_cases) + len(fragment_cases) + 1
     print(f"{passed}/{total} 项通过。")
     return passed == total
 
