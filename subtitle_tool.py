@@ -191,7 +191,7 @@ class _TranslationProgress:
 
 
 def write_bilingual(paths, rows, duration, model_dir, force, *, progress=None, before_write=None):
-    from bilingual_subtitles import SubtitleError, build_bilingual_subtitles
+    from bilingual_subtitles import NOTE_TAIL, NOTE_TERM, SubtitleError, build_bilingual_subtitles
     from translation import DEFAULT_MODEL, LocalTranslator
 
     if model_dir is not None:
@@ -214,9 +214,12 @@ def write_bilingual(paths, rows, duration, model_dir, force, *, progress=None, b
             raise translator.callback_error from None
         raise UserError(str(exc)) from None
 
-    # Some cues deliberately have a review note in place of a translation.
-    held = {item.cue_id for item in result.review_items
-            if item.kind in {'可疑尾句', '术语待核对', '译文待核对'}}
+    # “保留英文”只算中文行本身就是占位说明的 cue（整句回退）：
+    # 中文行是“（术语待核对，见英文）”或“（尾句待核对，见英文）”的
+    # 才算；片段回退的 cue 仍有中文译文（术语处留英文），不能算进去，
+    # 否则法拉第 15 条里会报成“9 条保留英文”，实际只有 5 条没中文。
+    held = {cue.cue_id for cue in result.cues
+            if NOTE_TERM in cue.chinese or NOTE_TAIL in cue.chinese}
     print(f'翻译完成，{len(result.cues) - len(held)} 条有译文，{len(held)} 条保留英文待核对。', flush=True)
     if before_write is not None:
         before_write()
