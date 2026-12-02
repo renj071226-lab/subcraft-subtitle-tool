@@ -454,6 +454,10 @@ def self_test(root):
 
 
 def main():
+    # 先把标准流切到 UTF-8：非中文 Windows 代码页下打印中文会崩
+    # （subtitle_tool._force_utf8_stdio 的注释里有 2026-12-02 实测记录）。
+    import subtitle_tool as _st
+    _st._force_utf8_stdio()
     # --cli：冻结版的命令行入口（排障与自测的 CLI 对照用）。冻结版没有
     # subtitle_tool.py 脚本可跑，--cli 让打包后的程序直接走 CLI 逻辑，
     # 不打开窗口。源码运行时同样可用。

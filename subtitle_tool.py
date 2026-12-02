@@ -320,7 +320,23 @@ class ChineseParser(argparse.ArgumentParser):
         self.exit(2, '命令参数有误。请用 --help 查看输入文件和选项的写法。\n')
 
 
+def _force_utf8_stdio() -> None:
+    """把标准输出/错误切到 UTF-8，避免非中文 Windows 代码页下打印中文崩溃。
+
+    2026-12-02 GitHub Actions 实测：windows-latest（cp1252）上冻结版
+    --cli --help 在 argparse 打印中文帮助时 UnicodeEncodeError 直接退出；
+    PYTHONUTF8 环境变量对冻结版不生效，只能在代码里切。编不了的字符
+    替换处理；GUI 冻结版无控制台（流为 None）时静默跳过。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main() -> int:
+    _force_utf8_stdio()
     parser = ChineseParser(description=__doc__)
     parser.add_argument('media', type=Path, help=f'{MEDIA_FORMATS} 文件')
     parser.add_argument('--model', default='base', help='本地识别模型名称或目录，默认 base')
