@@ -29,6 +29,11 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # Windows runner 控制台默认 cp1252，中文日志会 UnicodeEncodeError；
+      # 全 job 切 UTF-8（构建脚本自身也做了同样的防护，两层保险）。
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - uses: actions/checkout@v4
 

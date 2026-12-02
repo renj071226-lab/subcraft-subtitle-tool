@@ -235,6 +235,15 @@ def verify():
 
 
 def main():
+    # Windows 控制台默认 cp1252/cp936 等本地编码，打印中文日志会直接
+    # UnicodeEncodeError（2026-12-02 GitHub Actions windows-latest 实测：
+    # PyInstaller 已构建成功，倒在构建后的一句中文 print 上）。
+    # 启动时先把标准输出/错误切到 UTF-8，替换不了的字符降级处理。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", action="store_true", help="构建应用包并打 ZIP")
     parser.add_argument("--model-pack", action="store_true", help="打模型包 ZIP")
