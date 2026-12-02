@@ -54,5 +54,5 @@ jobs:
       - name: 上传应用包
         uses: actions/upload-artifact@v4
         with:
-          name: subtitle-tool-${{ matrix.os }}
-          path: dist/subtitle-tool-app.zip
+          name: SubCraft-${{ matrix.os }}
+          path: dist/SubCraft-字幕工坊-应用包.zip

@@ -38,8 +38,8 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = PROJECT_DIR / "dist"
 APP_DIR = DIST_DIR / "subtitle-tool"
-APP_ZIP = DIST_DIR / "subtitle-tool-app.zip"
-MODEL_ZIP = DIST_DIR / "subtitle-tool-models.zip"
+APP_ZIP = DIST_DIR / "SubCraft-字幕工坊-应用包.zip"
+MODEL_ZIP = DIST_DIR / "SubCraft-字幕工坊-模型包.zip"
 LICENSE_FILES = ["LICENSE", "THIRD-PARTY-NOTICES.md", "GPL-2.0.txt"]
 BUILD_DIR = PROJECT_DIR / "build"
 
