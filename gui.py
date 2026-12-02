@@ -21,13 +21,27 @@ SLOW_STAGE_SECONDS = 5
 
 
 def _open_with_default_app(path):
-    """用系统默认程序打开字幕文件（Windows/macOS/Linux 各走各的命令）。"""
+    """用系统默认程序打开字幕文件；没有关联程序时逐级降级。
+
+    返回 True=默认程序打开成功，False=走了降级（文本编辑/定位文件），
+    全部失败抛 OSError。2026-12-02 Mac 真机复核实测：没关联 .srt 的
+    Mac 上 `open` 报 kLSApplicationNotFoundErr（-10814），旧写法用
+    Popen 不查返回码、失败了窗口里毫无提示——改为 run 查返回码，
+    macOS 降级用「文本编辑」打开、再不行就在访达里定位文件。"""
     if sys.platform.startswith("win"):
         os.startfile(path)
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(path)])
-    else:
-        subprocess.Popen(["xdg-open", str(path)])
+        return True
+    if sys.platform == "darwin":
+        if subprocess.run(["open", str(path)]).returncode == 0:
+            return True
+        if subprocess.run(["open", "-a", "TextEdit", str(path)]).returncode == 0:
+            return False
+        subprocess.run(["open", "-R", str(path)], check=True)
+        return False
+    if subprocess.run(["xdg-open", str(path)]).returncode == 0:
+        return True
+    subprocess.run(["xdg-open", str(path.parent)], check=True)
+    return False
 
 
 class SubtitleWindow:
@@ -196,7 +210,8 @@ class SubtitleWindow:
             return
         path = self.output_files[0]
         try:
-            _open_with_default_app(path)
+            if not _open_with_default_app(path):
+                self.status.set("没有能直接打开字幕的程序，已换个方式帮你打开。")
         except (OSError, subprocess.SubprocessError):
             self.status.set(f"打不开字幕文件，请到「{path.parent}」里手动打开 {path.name}。")
 
