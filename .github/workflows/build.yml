@@ -10,8 +10,9 @@
 # - 产物只上传应用包 ZIP；许可文件复制到包根那步在 build.py 里，workflow 断言它。
 #
 # 前置条件（仓库建好后第一次跑之前核对）：
-# - runner 自带 ffmpeg（windows-latest、macos-latest、ubuntu-latest 都有；
-#   若某天镜像换了，`检查 ffmpeg` 这步会先失败，而不是在转写时才暴露）。
+# - ffmpeg 由 workflow 按平台现装（2026-12-02 实测：三平台 runner 镜像均已
+#   不再自带 ffmpeg，首跑三平台都倒在检查步 exit 127；产品运行时确实依赖
+#   系统 ffmpeg——subtitle_tool.py 缺了它直接报错、gui_engine.py 也调它）。
 # - Python 3.12 自带 tkinter（setup-python 的三个平台构建都带；若缺失，
 #   构建会在 Analysis 收集 tkinterdnd2 时失败，日志里看得见）。
 
@@ -34,6 +35,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: 安装 ffmpeg（ubuntu）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: 安装 ffmpeg（macOS）
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: 安装 ffmpeg（Windows）
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: 检查 ffmpeg
         run: ffmpeg -version
