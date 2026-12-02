@@ -1,0 +1,58 @@
+# 最小跨平台打包验证：Windows / macOS / Linux runner 上跑 PyInstaller 出应用包。
+#
+# 为什么是这个形态（M4 步骤 2/4 的结论）：
+# - 应用包不含模型（分包交付），所以 workflow 只验证应用包；模型包平台无关，
+#   在 Linux 上打一次即可（scripts/build.py --model-pack），不用每个 runner 重打。
+# - 冒烟分两档：--cli --help 先证明冻结版能启动；再单语转写 10 秒样本，证明
+#   冻结版真能跑通（识别模型首次运行自动下载——这是 M1 就定下的约定）。
+#   双语轮不进这个 workflow：翻译模型禁止隐式下载，没有模型包在旁边就跑不了，
+#   双语验证由 scripts/build.py --verify 在本地做（应用包 + 解压模型包）。
+# - 产物只上传应用包 ZIP；许可文件复制到包根那步在 build.py 里，workflow 断言它。
+#
+# 前置条件（仓库建好后第一次跑之前核对）：
+# - runner 自带 ffmpeg（windows-latest、macos-latest、ubuntu-latest 都有；
+#   若某天镜像换了，`检查 ffmpeg` 这步会先失败，而不是在转写时才暴露）。
+# - Python 3.12 自带 tkinter（setup-python 的三个平台构建都带；若缺失，
+#   构建会在 Analysis 收集 tkinterdnd2 时失败，日志里看得见）。
+
+name: 打包
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 检查 ffmpeg
+        run: ffmpeg -version
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller==6.22.3
+
+      - name: 构建应用包
+        run: python scripts/build.py --app
+
+      - name: 冒烟：启动与单语转写
+        timeout-minutes: 15
+        run: python scripts/build.py --smoke
+
+      - name: 上传应用包
+        uses: actions/upload-artifact@v4
+        with:
+          name: SubCraft-${{ matrix.os }}
+          path: dist/SubCraft-字幕工坊-应用包.zip
