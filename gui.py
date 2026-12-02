@@ -468,6 +468,22 @@ def self_test(root):
     print("字幕窗口自测通过。")
 
 
+def _exit_if_frozen(code):
+    """冻结版在 macOS 上活干完不退出的问题：直接结束进程。
+
+    2026-12-02 GitHub Actions 实测：冻结版 --cli 转写完成、字幕已落盘，
+    进程却挂满 900 秒超时——ctranslate2/tokenizers 的原生线程在 macOS
+    冻结版里不随主线程结束。源码运行无此问题。活已干完、输出已落盘
+    时强制退出是安全的；非冻结版保持正常返回。"""
+    if getattr(sys, "frozen", False):
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        finally:
+            os._exit(code if isinstance(code, int) else 0)
+    return code
+
+
 def main():
     # 先把标准流切到 UTF-8：非中文 Windows 代码页下打印中文会崩
     # （subtitle_tool._force_utf8_stdio 的注释里有 2026-12-02 实测记录）。
@@ -479,7 +495,7 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--cli":
         import subtitle_tool
         sys.argv = [sys.argv[0]] + sys.argv[2:]
-        return subtitle_tool.main()
+        return _exit_if_frozen(subtitle_tool.main())
     try:
         root = tk.Tk()
         if sys.argv[1:] == ["--self-test"]:
@@ -493,6 +509,7 @@ def main():
     except (AssertionError, OSError) as error:
         print(f"自测失败：{error}", file=sys.stderr)
         return 1
+    return _exit_if_frozen(0)
     return 0
 
 
