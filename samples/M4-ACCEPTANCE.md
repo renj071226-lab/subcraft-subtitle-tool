@@ -107,3 +107,22 @@ unshare -n ./subtitle-tool/subtitle-tool --cli subtitle-tool/jfk-10s.wav --bilin
 ## 对应提交
 
 - e75006a（6 个文件：subtitle_tool.py、translation.py、scripts/build.py、README.md、M4-PLAN.md、samples/M4-ACCEPTANCE.md）。
+
+## 2026-12-02 重建：跟上 v1.1 步骤 2 + 交付包改名
+
+- 原因有二：(1) v1.1 步骤 2 改了引擎（`senses` 未定时的片段回退），
+  11-30 的包还是步骤 1 的引擎；(2) 任杰 12-01 晚拍板产品名「SubCraft
+  字幕工坊」，两个 ZIP 已改名（`SubCraft-字幕工坊-应用包.zip` /
+  `SubCraft-字幕工坊-模型包.zip`，构建脚本与 Actions workflow 已同步；
+  包内文件夹仍叫 `subtitle-tool`）。
+- 应用包重建后 218.8 MB，SHA-256 `2f1248ed…`（11-30 版 `54432112…`）；
+  模型包未变 `af34b61e…`。冻结版自测两种布局均通过（日志
+  `build/verify-2026-12-02-step2.log`）：里面布局法拉第 GUI 13.74 秒
+  (18, 8)、CLI 13.83 秒 (18, 8)；旁边布局 GUI 12.32 秒 (18, 8)、
+  CLI 13.18 秒 (18, 8)。
+- 汇总行已自动跟上新引擎：法拉第双语轮现打印“12 条有译文，3 条保留
+  英文待核对。”（11-30 包是 10/5），与 SRT 内容一致——11-30 修的那
+  个计数口径（只数中文行本身就是占位说明的 cue）在步骤 2 之后仍然成立。
+- 步骤 5 定稿文案里的法拉第比例已同步改为 12 条有中文（其中 6 条片段
+  标记）、3 条保留英文；定价 ¥49.9 / 引流价 ¥29.9、产品名均已定稿，
+  见 `M4-STEP5-DRAFT.md`。

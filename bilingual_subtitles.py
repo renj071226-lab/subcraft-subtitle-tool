@@ -402,6 +402,23 @@ def _isolated_bad_span(chinese, bad):
     return start, end
 
 
+def _unresolved_sense_matches(chinese, senses):
+    """只返回单个词义的候选位置；同义的长短译名交给后续位置检查。"""
+    matches = set()
+    for sense in senses:
+        spans = set()
+        for target in sense.targets:
+            start = chinese.find(target)
+            if start < 0:
+                continue
+            # 前面已有别的词义命中，或这一个译名出现了两次（包括重叠）。
+            if matches or chinese.find(target, start + 1) != -1:
+                return set()
+            spans.add((start, start + len(target)))
+        matches.update(spans)
+    return matches
+
+
 def _check_terms(english, chinese, hits):
     corrected = OVERRIDES.get((english, chinese))
     if corrected is not None:
@@ -416,7 +433,9 @@ def _check_terms(english, chinese, hits):
     for hit in hits:
         term = hit.term
         measured = bool(numbers) and term.en in {"volt", "kilogram", "kilometer", "degree Celsius"}
-        if term.en == "nothing but" and term.targets:
+        if term.senses:
+            matches = _unresolved_sense_matches(chinese, term.senses)
+        elif term.en == "nothing but" and term.targets:
             matches, has_bad = _restriction_matches(english, chinese, hit)
         else:
             matches = {span for target in term.targets
@@ -429,6 +448,8 @@ def _check_terms(english, chinese, hits):
         ))
         if term.senses:
             reason = f"请回听前后句，确认 {hit.original} 在这里的词义。"
+            if counts[term.en] == 1 and len(occurrences) == 1:
+                locations.append((*occurrences[0], hit.original))
         elif not term.targets:
             reason = "词义需要结合课件或上下文确认。"
         elif has_bad:
@@ -964,7 +985,9 @@ def self_test():
         ("水流", [cue("The current of water is strong.")], 2700,
          lambda r: contains(r, "水流")),
         ("无线索的 current", [cue("The current is steady.")], 2700,
-         lambda r: contains(r, NOTE_TERM) and report_has(r, "术语待核对", "current", level="复核")),
+         lambda r: r.cues[0].chinese == "current（术语待核对）是稳定的。"
+         and r.review_items == [ReviewItem("cue-1", 0, 2400, "current", "术语待核对",
+                                           "请回听前后句，确认 current 在这里的词义。", "复核")]),
         ("单句留档中的 nothing but", [cue("and strange to say we find that that part of the "
                                       "product is just water, nothing but water.")], 2700,
          lambda r: restriction_review(r) or r.cues[0].chinese.endswith(("只有水。", "只是水。"))
@@ -1081,9 +1104,10 @@ def self_test():
         ("生成物别名", "The reaction gives two products.", "反应产生两种生成物。", "products", True),
         ("电线错配气流", "Measure the current in the wire.", "测量导线中的气流。", "current", False),
         ("风中错配水流", "Feel the current of air.", "感受水流。", "current", False),
-        ("只有流动线索", "Watch the current flow.", "观察电流的流动。", "current", False),
+        ("只有流动线索", "Watch the current flow.", "观察电流的流动。", "current", False,
+         "观察current（术语待核对）的流动。"),
         ("两种介质同现", "Measure the current in the wire under water.", "测量水下导线的电流。",
-         "current", False),
+         "current", False, "测量水下导线的current（术语待核对）。"),
         ("全盘否定", restriction, "什么都没有。", "nothing but", False),
         ("已知误译与推荐词同现", restriction, "什么都不是，只不过是水。", "nothing but", False),
         ("限定词丢失", restriction, "这是水。", "nothing but", False),
@@ -1146,6 +1170,28 @@ def self_test():
          "产品，看不见。", "products（术语待核对），看不见。", ["products"]),
         ("替换后仍检查术语外的否定", "The reaction products are invisible.",
          "产品，并非看不见。", NOTE_TERM, ["products"]),
+        ("法拉第上升的水流", "You remember that in that rising current, having its origin at the candle,",
+         "你记得,在上升的水流中, 它的起源在蜡烛上,", "你记得,在上升的current（术语待核对）中, 它的起源在蜡烛上,",
+         ["current"]),
+        ("未定词义只有认可译名", "The prevailing current carried the ship into the open sea.",
+         "当时的洋流将船只带入公海。", "当时的current（术语待核对）将船只带入公海。", ["current"]),
+        ("同义长短译名只占一处", "It swept through the opening in a current.", "一股空气流穿过开口",
+         "一股current（术语待核对）穿过开口", ["current"]),
+        ("未出现候选译名", "We studied the current situation.", "我们研究了目前的情况。",
+         NOTE_TERM, ["current"]),
+        ("两种词义的译名同现", "The current of air followed the stream of water.", "空气流随水流而来",
+         NOTE_TERM, ["current"]),
+        ("同义译名分居两处", "The current pushed against the tide.", "水流冲向潮流", NOTE_TERM, ["current"]),
+        ("同一译名出现两次", "The current pushed the boat into another stream.", "水流把船冲进了另一条水流",
+         NOTE_TERM, ["current"]),
+        ("未定词义句的否定", "The current did not carry the boat away.", "水流并没有把船运走。",
+         NOTE_TERM, ["current"]),
+        ("未定词义句的数字错译", "The current carried 2 boats away.", "水流载走了三艘船",
+         NOTE_TERM, ["current"]),
+        ("未定词义句的比较", "The current carried more leaves away.", "水流带走了更多的叶子。",
+         NOTE_TERM, ["current"]),
+        ("未定词义的多术语复句", "The current passed the voltage sensor, while the lamp flickered.",
+         "电流通过电压传感器,而灯闪烁。", NOTE_TERM, ["current"]),
     ]
     for name, english, chinese, expected, originals in fragment_cases:
         result, problems = _check_terms(english, chinese, _find_hits(english, terms))
