@@ -223,6 +223,11 @@ class SubtitleWindow:
         self.cancelled.clear()
         self.output_files = []
         self._job_started = time.time()
+        # 上一轮的 _last_progress 不能留给新任务：中途取消发生在“识别语言”
+        # 阶段时，旧标签带着旧时间戳留在这里；新任务刚启动、队列还空着，
+        # 久候提示会立刻用旧标签在状态行写一句错阶段的“还在跑”，还会污染
+        # 自测里按阶段断言的历史（2026-12-03 冻结版 beside 布局复现）。
+        self._last_progress = (time.monotonic(), "")
         self.progress["value"] = 0
         self.status.set("正在准备字幕…")
         self.worker = threading.Thread(

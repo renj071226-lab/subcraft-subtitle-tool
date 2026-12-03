@@ -14,6 +14,7 @@ https://github.com/Helsinki-NLP/Opus-MT
 https://github.com/OpenNMT/CTranslate2/blob/master/docs/guides/opus_mt.md
 """
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -419,6 +420,68 @@ def _unresolved_sense_matches(chinese, senses):
     return matches
 
 
+def _english_sentence_cuts(english):
+    cuts = []
+    for match in re.finditer(r"""[.!?]["'”’)]* +(?=[A-Z0-9"“])""", english):
+        before = english[:match.start()]
+        if match[0].startswith(".") and (
+            before.endswith(".")
+            or re.search(r"\b(?:[A-Za-z]|Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Fig|No|p\.m|a\.m)$",
+                         before, re.I)
+        ):
+            continue
+        cuts.append(match.end())
+    return cuts
+
+
+def _terms_align_by_segment(english, chinese, hits, locations):
+    if any(hit.term.en == "nothing but" for hit in hits):
+        return False
+    en_cuts = _english_sentence_cuts(english)
+    zh_cuts = [m.end() for m in re.finditer(
+        r"""(?:[。！？!?]+|(?<=[\u3400-\u9fff])\.)["'”’）)]*\s*""", chinese
+    ) if m.end() < len(chinese)]
+    if len(en_cuts) != len(zh_cuts):
+        return False
+
+    def segment_ids(cuts, spans):
+        ids = []
+        for start, end in spans:
+            segment = bisect_right(cuts, start)
+            if segment != bisect_right(cuts, end - 1):
+                return None
+            ids.append(segment)
+        return ids
+
+    en_spans = [(hit.start, hit.end) for hit in hits]
+    zh_spans = [(left, right) for left, right, _ in locations]
+    sentences = segment_ids(en_cuts, en_spans)
+    if sentences is None or sentences != segment_ids(zh_cuts, zh_spans):
+        return False
+
+    # 一句只有一个术语时，句内逗号可由译者增删。同句多个术语须再逐分句配对。
+    for index, count in Counter(sentences).items():
+        if count == 1:
+            continue
+        # 分号或带连接词的逗号才能作分句边界，避免把术语列表按逗号硬配。
+        clauses = []
+        for text, cuts, spans, delimiter in (
+            (english, en_cuts, en_spans, r";|,\s*(?=(?:but|whereas|while)\b)"),
+            (chinese, zh_cuts, zh_spans, r"[;；]|[,，]\s*(?=(?:但|而|然而|同时))"),
+        ):
+            start, end = [0, *cuts, len(text)][index:index + 2]
+            breaks = [start + m.end() for m in re.finditer(
+                delimiter, text[start:end].rstrip(" ;；"), re.I
+            )]
+            ids = segment_ids(breaks, (span for span in spans if start <= span[0] < end))
+            if ids is None or len(set(ids)) != count:
+                return False
+            clauses.append((len(breaks), ids))
+        if clauses[0] != clauses[1]:
+            return False
+    return True
+
+
 def _check_terms(english, chinese, hits):
     corrected = OVERRIDES.get((english, chinese))
     if corrected is not None:
@@ -476,6 +539,7 @@ def _check_terms(english, chinese, hits):
     can_inline = (bool(problems) and len(locations) == len(hits)
                   and all(first[1] <= second[0] for first, second in zip(locations, locations[1:])))
     if hits and (can_inline or (not problems and corrected is None)):
+        original_chinese = chinese
         outside_terms = chinese
         # 两份文字都从右往左改，已核对译名里的否定始终按原译文的位置屏蔽。
         for left, right, original in reversed(locations):
@@ -497,8 +561,9 @@ def _check_terms(english, chinese, hits):
             scope_reason = "无法确认否定范围或比较方向。"
         elif _numbers_disagree(numbers, chinese):
             scope_reason = "无法确认数字或单位与英文一致。"
-        elif len(hits) > 1 and (len(numbers) > 1 or re.search(
-            r"[,;:]|\b(?:but|whereas|while|respectively)\b", english, re.I
+        elif len(hits) > 1 and (len(numbers) > 1 or (
+            re.search(r"[,;:]|\b(?:but|whereas|while|respectively)\b", english, re.I)
+            and not _terms_align_by_segment(english, original_chinese, hits, locations)
         )):
             scope_reason = "复句中的术语无法可靠对应。"
         if scope_reason is None:
@@ -635,16 +700,7 @@ def _merge_fragments(units, terms):
 
 def _split_unit(unit, hits, terms):
     """找自然句或明确独立的分句，再核对边界是否落在两个 ASR 词之间。"""
-    cuts = []
-    for match in re.finditer(r"""[.!?]["'”’)]* +(?=[A-Z0-9"“])""", unit.english):
-        before = unit.english[:match.start()]
-        if match[0].startswith(".") and (
-            before.endswith(".")
-            or re.search(r"\b(?:[A-Za-z]|Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Fig|No|p\.m|a\.m)$",
-                         before, re.I)
-        ):
-            continue
-        cuts.append(match.end())
+    cuts = _english_sentence_cuts(unit.english)
     if not cuts and not re.search(r"""[:“”"]""", unit.english) and not NEGATION.search(unit.english):
         # 分号后有明确主语和谓语时，允许分开独立分句。逗号和连词保留给整句翻译。
         independent = re.compile(
@@ -1142,6 +1198,8 @@ def self_test():
     label = "请标出“产品”。"
     marked_label = "请标出“products（术语待核对）”。"
     two_terms = "Review gradient descent and loss functions."
+    faraday_seven = ("from the candle upward, becomes invisible and escapes. "
+                     "There were also other products to mention.")
     fragment_cases = [
         ("单处误译", products, label, marked_label, ["products"]),
         ("两处误译保留原词形式", two_terms, "复习：渐渐下降、损失功能。",
@@ -1192,6 +1250,16 @@ def self_test():
          NOTE_TERM, ["current"]),
         ("未定词义的多术语复句", "The current passed the voltage sensor, while the lamp flickered.",
          "电流通过电压传感器,而灯闪烁。", NOTE_TERM, ["current"]),
+        ("法拉第第七条实译", faraday_seven, "从蜡烛向上, 成为隐形和逃脱。 还有其它产品值得一提。",
+         "从蜡烛向上, 成为隐形和逃脱。 还有其它products（术语待核对）值得一提。", ["products"]),
+        ("分号两侧各有对应术语，首处需替换",
+         "There were also other products to mention; from the candle upward, becomes invisible and escapes.",
+         "还有其它产品值得一提；从蜡烛向上,成为隐形和逃脱。",
+         "还有其它products（术语待核对）值得一提；从蜡烛向上,成为隐形和逃脱。", ["products"]),
+        ("译名同序却挤在第二句", faraday_seven,
+         "从蜡烛向上逃脱。还有其它隐形产品值得一提。", NOTE_TERM, ["products"]),
+        ("译名分居两句但次序颠倒", faraday_seven,
+         "还有其它产品值得一提。从蜡烛向上,成为隐形和逃脱。", NOTE_TERM, ["products"]),
     ]
     for name, english, chinese, expected, originals in fragment_cases:
         result, problems = _check_terms(english, chinese, _find_hits(english, terms))
