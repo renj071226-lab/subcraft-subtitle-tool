@@ -26,7 +26,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # 注意：Linux 腿不要跟 ubuntu-latest。2026-12-04 实测：ubuntu-latest
+        # 的 runner 已带 glibc 2.42，打出的冻结版捆了要求 GLIBC_2.42 的
+        # libtcl8.6.so，在 Ubuntu 22.04/24.04（glibc 2.35/2.39）买家机器上
+        # 启动即报 ImportError；CI 自身冒烟在同镜像上跑，全过、看不见这个
+        # 问题。PyInstaller 的规矩是“在最老的基线上构建”，所以 Linux 腿钉
+        # 在 ubuntu-22.04（glibc 2.35），包才能在 22.04 及更新的系统上跑。
+        os: [windows-latest, macos-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
