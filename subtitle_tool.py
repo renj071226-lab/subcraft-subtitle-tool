@@ -238,6 +238,28 @@ def write_bilingual(paths, rows, duration, model_dir, force, *, progress=None, b
     return len(reviews), len(result.review_items) - len(reviews)
 
 
+def system_tool_env():
+    """给系统工具（ffmpeg、open、xdg-open）准备的干净进程环境。
+
+    冻结版启动器会把包内 _internal/ 追加进 LD_LIBRARY_PATH（macOS 是
+    DYLD_LIBRARY_PATH），子进程继承后会先加载包里旧版的 libstdc++，
+    系统 ffmpeg 再加载它自己的新版依赖就报 GLIBCXX_3.4.31/32 缺失、
+    直接退出。2026-12-04 实测：ubuntu-22.04 打的包在 glibc 2.39 的
+    机器上跑，ffmpeg 子进程就是这么死的，CLI 只报“抽取音频失败”。
+    系统工具只用系统库，所以起子进程前把这两个变量恢复成启动器
+    保存的 *_ORIG（启动器 strings 里确认有 LD_LIBRARY_PATH_ORIG），
+    没有保存值就直接删掉；PATH 等其余变量原样保留。
+    """
+    env = dict(os.environ)
+    for var in ('LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH'):
+        original = env.pop(var + '_ORIG', None)
+        if original:
+            env[var] = original
+        else:
+            env.pop(var, None)
+    return env
+
+
 def transcribe(media: Path, model_name: str, language: str, *, bilingual=False,
                translation_model=None, force=False, progress=None, output_dir=None):
     """返回本次的语言、实际字幕类型、原文条数和复核计数。total 为 0 表示总数未知。"""
@@ -257,7 +279,7 @@ def transcribe(media: Path, model_name: str, language: str, *, bilingual=False,
             ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
              '-i', str(media), '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000',
              '-c:a', 'pcm_s16le', str(audio)],
-            check=True, capture_output=True,
+            check=True, capture_output=True, env=system_tool_env(),
         )
         with wave.open(str(audio)) as wav:
             duration = wav.getnframes() / wav.getframerate()

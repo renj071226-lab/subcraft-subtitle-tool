@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from subtitle_tool import AsrModelError, TranslationModelError, transcribe
+from subtitle_tool import AsrModelError, TranslationModelError, system_tool_env, transcribe
 
 
 LANGUAGES = {
@@ -265,10 +265,26 @@ def _self_test():
     def formats(media):
         for suffix in ('.m4a', '.flac'):
             subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-i', str(media),
-                            str(media.with_suffix(suffix))], check=True)
+                            str(media.with_suffix(suffix))], check=True, env=system_tool_env())
         cli(media.with_suffix('.m4a'))
         assert all(media.with_suffix(suffix).stat().st_size for suffix in ('.flac', '.srt', '.txt'))
         return 'M4A、FLAC 转码成功，M4A 经 CLI 生成 SRT 和 TXT'
+
+    def clean_env(media):
+        import os
+        from unittest.mock import patch
+
+        assert '_internal' not in system_tool_env().get('LD_LIBRARY_PATH', '')
+        assert '_internal' not in system_tool_env().get('DYLD_LIBRARY_PATH', '')
+        with patch.dict(os.environ, {'LD_LIBRARY_PATH': '/tmp/包/_internal',
+                                      'LD_LIBRARY_PATH_ORIG': '/usr/lib/orig',
+                                      'DYLD_LIBRARY_PATH': '/tmp/包/_internal',
+                                      'DYLD_LIBRARY_PATH_ORIG': ''}):
+            env = system_tool_env()
+            assert env['LD_LIBRARY_PATH'] == '/usr/lib/orig', env
+            assert 'DYLD_LIBRARY_PATH' not in env, env
+            assert 'LD_LIBRARY_PATH_ORIG' not in env and 'DYLD_LIBRARY_PATH_ORIG' not in env, env
+        return '冻结版包内库路径不漏进 ffmpeg/open 等系统工具的子进程'
 
     def missing_model(media):
         history = job(media, translation_model=media.parent / '缺失模型')
@@ -319,7 +335,7 @@ def _self_test():
         return '缺 ffmpeg、写目录被拒、识别模型损坏、坏音频均收到中文下一步'
 
     cases = {'jfk': jfk, 'cancel': lambda m: cancellation(m, 'before'), 'formats': formats,
-             'missing-model': missing_model, 'mid-cancel': lambda m: cancellation(m, 'segment'),
+             'clean-env': clean_env, 'missing-model': missing_model, 'mid-cancel': lambda m: cancellation(m, 'segment'),
              'french': french, 'callback': callback_error, 'errors': errors}
     parser = argparse.ArgumentParser(description=_self_test.__doc__)
     parser.add_argument('case', nargs='?', default='all', choices=['all', *cases])

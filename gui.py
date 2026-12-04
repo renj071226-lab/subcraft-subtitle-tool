@@ -11,7 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from gui_engine import run_job
-from subtitle_tool import MEDIA_FORMATS, MEDIA_SUFFIXES
+from subtitle_tool import MEDIA_FORMATS, MEDIA_SUFFIXES, system_tool_env
 
 READY = "先添加视频或音频，再点“生成字幕”。"
 CANCELLED = "已取消，可以重新生成。"
@@ -32,15 +32,16 @@ def _open_with_default_app(path):
         os.startfile(path)
         return True
     if sys.platform == "darwin":
-        if subprocess.run(["open", str(path)]).returncode == 0:
+        if subprocess.run(["open", str(path)], env=system_tool_env()).returncode == 0:
             return True
-        if subprocess.run(["open", "-a", "TextEdit", str(path)]).returncode == 0:
+        if subprocess.run(["open", "-a", "TextEdit", str(path)],
+                          env=system_tool_env()).returncode == 0:
             return False
-        subprocess.run(["open", "-R", str(path)], check=True)
+        subprocess.run(["open", "-R", str(path)], check=True, env=system_tool_env())
         return False
-    if subprocess.run(["xdg-open", str(path)]).returncode == 0:
+    if subprocess.run(["xdg-open", str(path)], env=system_tool_env()).returncode == 0:
         return True
-    subprocess.run(["xdg-open", str(path.parent)], check=True)
+    subprocess.run(["xdg-open", str(path.parent)], check=True, env=system_tool_env())
     return False
 
 
