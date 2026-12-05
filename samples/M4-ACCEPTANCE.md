@@ -197,3 +197,52 @@ unshare -n ./subtitle-tool/subtitle-tool --cli subtitle-tool/jfk-10s.wav --bilin
   setup-python@v5、upload-artifact@v4 的 Node.js 20 弃用警告（被强制
   跑在 Node.js 24 上，构建本身不受影响）。升到 v5/v6 是小清理，下一轮
   顺手做，别单独为它再触发一轮构建。
+
+## 2026-12-05 Actions run 47478164565 三平台包核对 + Ubuntu 22.04 腿买家式验证闭环
+
+- 背景：12-04 的 Actions run 47268378747（commit 517a520）Ubuntu 22.04 腿
+  在“安装 ffmpeg（ubuntu）”一步挂住 45 分钟、被 job 超时取消（apt 源无
+  响应，构建本身没开始）；macOS/Windows 腿已通过。本轮先修 workflow 再
+  重跑，Ubuntu 腿闭环。
+- workflow 加固（commit 85f4820，已推送）：(1) apt 步骤改重试循环——单次
+  `apt-get update` / `install` 各限 3 分钟（`timeout 180`），最多 3 次，
+  三次都失败直接失败，并给该步加 `timeout-minutes: 12`，不让一次 apt 挂
+  住耗完整轮；(2) actions 升到 Node 24 大版本：checkout v4→v5、
+  setup-python v5→v6、upload-artifact v4→v5。另记：升完后 checkout 与
+  setup-python 的 Node 20 警告消失，但 upload-artifact@v5 仍报 Node 20
+  弃用——查最新 release，三个 actions 的当前大版本都是 v7（checkout
+  v7.0.1、setup-python v7.1.0、upload-artifact v7.0.2）；警告本身不影响
+  构建，下一轮再把三个统一升到 v7，别单独为它再触发一轮构建。
+- 新一轮 run 47478164565（commit 85f4820，workflow_dispatch）：三腿全过。
+  Windows 2m15s、macOS 1m10s、Ubuntu 22.04 2m7s。Ubuntu 腿日志确认新 apt
+  脚本已跑、一次成功（无 "apt attempt … failed" 行）。产物：macOS 应用包
+  101,419,585 字节（SHA `eb7049ba…`）、Windows 111,513,125 字节
+  （`6ca6e8ce…`）、Ubuntu 22.04 220,545,961 字节（`dfeb8ebc…`）；模型包未
+  变 `af34b61e…`（207.3 MB）。
+- run 47268378747（commit 517a520）的 macOS/Windows 包结构核对（本轮补做）：
+  ZIP 完整性通过；包根均有 LICENSE、THIRD-PARTY-NOTICES.md、GPL-2.0.txt
+  与试手样例 jfk-10s.wav；包内无模型权重。macOS 101,428,468 字节
+  （`d4c40344…`）、Windows 111,520,543 字节（`9dcafe8e…`），比 12-03 的
+  47036848632 版各大 1 KB 左右（含 517a520 的 clean-env 修复）。
+- run 47478164565 的 macOS/Windows 包结构核对：同上四项全过，包内无模型
+  权重。注：新旧两轮的包只差 workflow 文件与文档，产品代码同为 517a520
+  之后无改动；macOS/Windows 腿 CI 冒烟已过，本机无法运行这两个平台的包，
+  结构核对即为本机可做的上限。
+- Ubuntu 22.04 腿买家式验证（干净目录 + `unzip` + 模型包放旁边 + 断网，
+  本机 glibc 2.39，日志
+  `hidden_files/ci-verify-2026-12-05/buyer-ubuntu2204.log`）：四轮全过。
+  (1) 单语 jfk-10s：exit 0，2 条，7.5 秒。(2) 双语 jfk-10s：exit 0，2 条，
+  复核 0 提示 1，6.4 秒，与 11-28 记录一致。(3) 单语法拉第 89.7 秒：
+  exit 0，15 条，11.7 秒。(4) 双语法拉第：exit 0，15 条，“13 条有译文，
+  2 条保留英文待核对”，复核 18 提示 8，14.3 秒——与 v1.1 步骤 3 的期望值
+  完全一致；双语 SRT 与 TXT 与 12-03 存档逐字节一致（`cmp` 通过）。
+  单语 SRT 与存档只有时间戳漂移（首条结尾 4.860 vs 5.120 秒，最大约
+  0.26 秒，文本与 15 条分段一致），是已知的 ASR 分段漂移（#16），不是回
+  归。glibc 核查：包内 libtcl8.6.so 最高要求 GLIBC_2.35，启动器最高
+  2.14，本机 2.39——12-04 的缺陷 1（要求 2.42、买家机器启动即死）在此包
+  上已不存在。缺陷 2（libstdc++ 污染致 ffmpeg 失败）四轮均未出现，
+  音频提取全部正常。
+- 结论：M4 步骤 6 的 Linux 腿至此闭环——22.04 构建的包在本机买家式验证
+  下单语、双语均通过，输出与源码轮存档一致。三平台包（run 47478164565）
+  均为当前可交付版本。仍待任杰：上架拍板；“打开字幕文件”修复的 Mac 真
+  机复验。
