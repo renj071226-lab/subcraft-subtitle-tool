@@ -9,6 +9,10 @@
 #   双语验证由 scripts/build.py --verify 在本地做（应用包 + 解压模型包）。
 # - 产物只上传应用包 ZIP；许可文件复制到包根那步在 build.py 里，workflow 断言它。
 #
+# - actions 固定用 Node.js 24 的大版本（checkout v5、setup-python v6、
+#   upload-artifact v5）：旧版 v4/v5 在 2026-12 的 run 里报 Node.js 20
+#   弃用警告，被强制跑在 Node.js 24 上。
+#
 # 前置条件（仓库建好后第一次跑之前核对）：
 # - ffmpeg 由 workflow 按平台现装（2026-12-02 实测：三平台 runner 镜像均已
 #   不再自带 ffmpeg，首跑三平台都倒在检查步 exit 127；产品运行时确实依赖
@@ -41,17 +45,31 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: 安装 ffmpeg（ubuntu）
         if: runner.os == 'Linux'
+        # 2026-12-04 实测：runner 侧 apt 源会无响应地挂住，`apt-get update`
+        # 一步耗完整整 45 分钟 job 超时（run 47268378747，Ubuntu 腿被取消，
+        # 构建本身没开始）。单次 apt 限 3 分钟、最多重试 3 次，三次都失败
+        # 就让这一步直接失败，别把整轮耗在等 apt 上。
+        timeout-minutes: 12
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          ok=0
+          for i in 1 2 3; do
+            if timeout 180 sudo apt-get update \
+              && timeout 180 sudo apt-get install -y ffmpeg; then
+              ok=1
+              break
+            fi
+            echo "apt attempt $i failed, retrying in 10s..."
+            sleep 10
+          done
+          test "$ok" = 1
 
       - name: 安装 ffmpeg（macOS）
         if: runner.os == 'macOS'
@@ -78,7 +96,7 @@ jobs:
         run: python scripts/build.py --smoke
 
       - name: 上传应用包
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: SubCraft-${{ matrix.os }}
           path: dist/SubCraft-字幕工坊-应用包.zip
