@@ -148,3 +148,52 @@ unshare -n ./subtitle-tool/subtitle-tool --cli subtitle-tool/jfk-10s.wav --bilin
   英文待核对。”（12-02 包是 12/3），与 SRT 内容一致。
 - 步骤 5 定稿文案里的法拉第比例已同步改为 13 条有中文（其中 7 条片段
   标记）、2 条保留英文。
+
+## 2026-12-04 核对 Actions 三平台包 + 修 Linux 腿两处真缺陷
+
+- 背景：12-03 的 Actions run 47036848632（commit a571781）三平台已出包，
+  本轮按 #21 的待办逐一核对。结构检查三包全过：ZIP 完整性无错；包根
+  均有 LICENSE、THIRD-PARTY-NOTICES.md、GPL-2.0.txt 与试手样例
+  jfk-10s.wav；包内无模型权重；macOS 101,427,063 字节（SHA
+  `abbf45ec…`）、Ubuntu 222,101,848 字节（`9813f810…`）、Windows
+  111,519,244 字节（`7033f58d…`）。本地 dist 两个包与 12-03 日志一致
+  （应用包 `5b0665fc…`、模型包 `af34b61e…`）。
+- 缺陷 1——ubuntu-latest 的包在买家机器上启动即死：买家式验证（干净
+  目录 + `unzip` + 模型包放旁边 + 断网）时，冻结版报
+  `ImportError: ... libtcl8.6.so: version 'GLIBC_2.42' not found`。本机
+  glibc 是 2.39（Ubuntu 24.04），而 ubuntu-latest 的 runner 现已带
+  glibc 2.42——CI 自身冒烟在同镜像上跑，全过、看不见这个问题。结论：
+  该包要求 glibc ≥ 2.42，连 Ubuntu 24.04 买家都跑不了。已修：workflow
+  矩阵的 Linux 腿钉在 ubuntu-22.04（glibc 2.35），并在 workflow 里写明
+  原因（commit e8e7b50；PyInstaller 的规矩是在最老的基线上构建）。
+- 缺陷 2——22.04 的包能启动、但转写报“抽取音频失败”：新包（run
+  47266149545，`74e40354…`）在本机买家式验证时，`--cli --help` 正常，
+  单语转写 0.5 秒即报抽取音频失败。根因已定位：冻结版启动器把包内
+  `_internal/` 写进 LD_LIBRARY_PATH，ffmpeg 子进程继承后先加载包里
+  旧版 libstdc++.so.6（22.04 的 GCC 11/12，最高 GLIBCXX 3.4.30），再
+  加载系统 ffmpeg 8.1.2 自己的依赖（libjack、librubberband、libopenmpt
+  等）就报 GLIBCXX_3.4.31/32 缺失、直接退出；本机直接跑 ffmpeg 同样
+  命令是通的。已修（commit 517a520）：新增 `subtitle_tool.system_tool_env()`，
+  起 ffmpeg / open / xdg-open 子进程前把 LD_LIBRARY_PATH 与
+  DYLD_LIBRARY_PATH 恢复成启动器保存的 *_ORIG（启动器 strings 里确认
+  有 LD_LIBRARY_PATH_ORIG），没有保存值就删掉；PATH 等其余变量原样
+  保留。`gui.py` 的“打开字幕文件”（open/xdg-open）与 `gui_engine.py`
+  自测里的 ffmpeg 转码同走这个 helper；冻结版自身重调（`--cli` 对照）
+  不受影响，启动器自己会处理库路径。自测新增 `clean-env` 用例（源码
+  自测通过，0.034 秒）。
+- 本地验证（修复后重建，SHA-256 `0fdd4c37…`，218,809,564 字节，模型包
+  未变 `af34b61e…`）：源码自测 9 项全过；`build.py --verify` 两种布局
+  冻结版自测均通过（日志 `build/verify-2026-12-04.log`）：里面布局
+  法拉第 GUI 12.59 秒 (18, 8)、CLI 14.47 秒 (18, 8)；旁边布局 GUI
+  12.80 秒 (18, 8)、CLI 14.52 秒 (18, 8)。
+- Actions 新一轮 run 47268378747（commit 517a520，含上述两处修复）：
+  macOS 与 Windows 腿已通过；Ubuntu 22.04 腿截至本轮收工仍在跑——
+  卡在“安装 ffmpeg（ubuntu）”即 `apt-get update` 一步超过 14 分钟，
+  是 runner 侧 apt 源慢，与产品代码无关（job 超时 45 分钟）。该腿的
+  新包（产物名改叫 SubCraft-ubuntu-22.04）出齐后，仍须按买家式验证
+  在本机（glibc 2.39）跑一遍单语 + 双语轮才算闭环；旧的三平台包
+  （run 47036848632）Linux 腿有上述缺陷，不可作交付用。
+- 另记：三轮 run 的 annotations 里都有 actions/checkout@v4、
+  setup-python@v5、upload-artifact@v4 的 Node.js 20 弃用警告（被强制
+  跑在 Node.js 24 上，构建本身不受影响）。升到 v5/v6 是小清理，下一轮
+  顺手做，别单独为它再触发一轮构建。
