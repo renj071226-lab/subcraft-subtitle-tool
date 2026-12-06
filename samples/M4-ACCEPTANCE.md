@@ -246,3 +246,40 @@ unshare -n ./subtitle-tool/subtitle-tool --cli subtitle-tool/jfk-10s.wav --bilin
   下单语、双语均通过，输出与源码轮存档一致。三平台包（run 47478164565）
   均为当前可交付版本。仍待任杰：上架拍板；“打开字幕文件”修复的 Mac 真
   机复验。
+
+## 2026-12-06 · actions 升 v7 后的三平台包核对与买家式验证
+
+- run 47607504726（commit ce50bb9，workflow_dispatch）：三腿全过。
+  Windows 2m41s、macOS 1m15s、Ubuntu 22.04 1m56s。Ubuntu 腿 apt 一次成
+  功，未触发重试（日志里唯一的 "apt attempt" 行是脚本本身的 echo）。
+  全量日志 332 KB：`"node.js 20"` 出现 0 次，Node 20 弃用警告已消失；
+  剩下的是已知无害项（HF Hub 未登录提示、ctranslate2 的 MPS 提示、
+  PyInstaller 的 ntdll 警告、checkout 的 git 配置 hint）。
+  三个 actions 在日志里确认按 v7 跑（checkout v7.0.1、setup-python
+  v7.1.0、upload-artifact v7.0.2）。
+- 新三平台包：macOS 101,419,138 字节（SHA `3650cd5d…`）、Windows
+  111,512,013 字节（`0036ffbb…`）、Ubuntu 22.04 220,545,427 字节
+  （`dbd3e223…`）；模型包未变 `af34b61e…`（207.3 MB）。与 12-05 的
+  47478164565 版相比每包小几百字节——只有 workflow 文件改了，产品代码
+  未动，体积差是构建时间戳一级的抖动，不是内容变化。
+- 三包结构核对全过：ZIP 完整；包根均有 LICENSE、THIRD-PARTY-NOTICES.md、
+  GPL-2.0.txt 与试手样例 jfk-10s.wav；包内无模型权重——grep 到的 19 处
+  全是 faster_whisper/ctranslate2 的库代码与自带的 silero VAD 模型
+  （依赖的一部分，不是交付的识别/翻译权重），无 models/ 目录、无
+  model.bin、无 opus-mt 权重。
+- Ubuntu 22.04 腿买家式验证（干净目录 + `unzip` + 模型包放旁边 + 断网，
+  本机 glibc 2.39，日志
+  `hidden_files/ci-verify-2026-12-06/buyer-ubuntu2204/buyer-runs.log`）：
+  四轮全过。(1) 单语 jfk-10s：exit 0，2 条，8.0 秒。(2) 双语 jfk-10s：
+  exit 0，2 条，复核 0 提示 1，6.3 秒——与本轮新存的
+  samples/jfk-10s.en-zh.srt/.txt 逐字节一致（`cmp` 通过），存档当天就
+  兑现了价值。(3) 单语法拉第 89.7 秒：exit 0，15 条，12.8 秒。
+  (4) 双语法拉第：exit 0，15 条，“13 条有译文，2 条保留英文待核对”，
+  复核 18 提示 8，15.0 秒；双语 SRT 与 TXT 与 12-03 存档逐字节一致。
+  glibc 核查：包内 libtcl8.6.so 最高要求 GLIBC_2.35，启动器最高
+  2.14——12-04 的缺陷 1 在此包上仍不存在；缺陷 2（libstdc++ 污染致
+  ffmpeg 失败）四轮均未出现。
+- 结论：三平台包（run 47607504726）均为当前可交付版本，取代 12-05 的
+  47478164565 版。仍待任杰：上架拍板；“打开字幕文件”修复的 Mac 真机
+  复验。证据（下载的三个 ZIP 与买家目录）存
+  `hidden_files/ci-verify-2026-12-06/`。
