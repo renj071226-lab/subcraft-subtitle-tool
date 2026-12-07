@@ -283,3 +283,18 @@ unshare -n ./subtitle-tool/subtitle-tool --cli subtitle-tool/jfk-10s.wav --bilin
   47478164565 版。仍待任杰：上架拍板；“打开字幕文件”修复的 Mac 真机
   复验。证据（下载的三个 ZIP 与买家目录）存
   `hidden_files/ci-verify-2026-12-06/`。
+
+## 2026-12-07 · Mac 真机复验通过 + 上架图
+
+- Mac 真机复验通过（任杰今早在本人 Mac 上跑 release
+  `mac-recheck-2026-12-06`，即 12-06 构建的 macOS 包 101,419,138
+  字节）：jfk-10s 生成字幕后点“打开字幕文件”正常打开。12-02 查出的
+  -10814 缺陷（无 .srt 关联程序时 open 失败且无提示）修复确认有效。
+  M4 最后一项待验关闭，M4 正式完成。
+- 上架图 5 张（`products/subtitle-tool/listing/`，900×1200）：01 主图、
+  02 真实窗口截图、03 字幕样张、04 买到什么/安装三步、05 先说明白。
+  截图为本轮 xvfb 下真实 GUI 运行（jfk-10s 双语 2 条，复核 0 提示 1；
+  CLI 对照与 `samples/jfk-10s.en-zh.srt/.txt` 逐字一致）；样张引真实输出
+  （JFK cue 1、法拉第 cue 7）。5 张逐张验过，文字与数字均与
+  M4-STEP5-DRAFT 定稿一致。
+- 仍待任杰：传百度网盘链接并发闲鱼（上架图已备好）。

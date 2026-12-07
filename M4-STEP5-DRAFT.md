@@ -95,8 +95,9 @@ models/opus-mt-en-zh-ct2-int8/model.bin 都在；3）双击打开。第一次打
 
 ## 定稿后待办（不在本轮）
 
-1. GitHub 私有仓：本机 `gh` 未登录，建仓需任杰的 GitHub 登录一次；
-   建好后推代码、跑通 Actions 出 Windows/macOS 包。
-2. Mac 真机复核：等他通知时机（2026-12-01 21:05 提醒已发出，暂无回复）。
+1. ~~GitHub 私有仓：本机 `gh` 未登录，建仓需任杰的 GitHub 登录一次；
+   建好后推代码、跑通 Actions 出 Windows/macOS 包。~~——已完成（2026-12-02：私有仓 renj071226-lab/subcraft-subtitle-tool 已建，Actions 三平台包已出）。
+2. ~~Mac 真机复核：等他通知时机（2026-12-01 21:05 提醒已发出，暂无回复）。~~——已完成（2026-12-07：复验通过，“打开字幕文件”按钮修复确认有效，M4 收尾）。
 3. 两平台包出来后，文案里 Windows/macOS 的写法再核一遍；Linux 包先行
    上架与否，由他定。
+4. 上架图 5 张已备好（2026-12-07，`products/subtitle-tool/listing/`，900×1200）；仍待他传百度网盘链接并发闲鱼。
